@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "robotcam"
+version = "0.1.0"
+description = "산업용 로봇 + 스핀들 기반 목재/플라스틱 가공 CAM"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+step = ["cadquery-ocp>=7.7"]
+gui = ["PySide6>=6.6", "vtk>=9.3", "cadquery-ocp>=7.7"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+robotcam = "robotcam.cli:main"
+robotcam-gui = "robotcam.gui.main_window:main"
+
+[tool.setuptools.packages.find]
+include = ["robotcam*"]
+
+[tool.setuptools.package-data]
+"robotcam.robots" = ["data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

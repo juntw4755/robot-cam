@@ -1,0 +1,20 @@
+{
+  "id": "fanuc_r2000ic_165f",
+  "name": "FANUC R-2000iC/165F",
+  "manufacturer": "FANUC",
+  "payload_kg": 165,
+  "reach_mm": 2655,
+  "kinematics": "opw",
+  "_note": "OPW 파라미터 출처: ROS-Industrial opw_kinematics 예제. 실제 기기 사양서/ROBOGUIDE 로 반드시 검증할 것.",
+  "opw": {
+    "a1": 312.0, "a2": -75.0, "b": 0.0,
+    "c1": 670.0, "c2": 1075.0, "c3": 1280.0, "c4": 215.0,
+    "offsets_deg": [0, 0, -90, 0, 0, 0],
+    "sign_corrections": [1, 1, -1, -1, -1, -1]
+  },
+  "world_offset_z": -670.0,
+  "flange_correction_wpr": [0, 0, 180],
+  "j2_j3_coupling": true,
+  "joint_limits_deg": [[-185, 185], [-60, 76], [-132, 230], [-360, 360], [-125, 125], [-360, 360]],
+  "max_joint_speed_deg_s": [105, 105, 105, 130, 130, 210]
+}
