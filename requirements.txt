@@ -1,0 +1,5 @@
+numpy>=1.26
+cadquery-ocp>=7.7     # OpenCASCADE: STEP 읽기
+PySide6>=6.6          # GUI
+vtk>=9.3              # 3D 화면
+pytest>=8             # 테스트

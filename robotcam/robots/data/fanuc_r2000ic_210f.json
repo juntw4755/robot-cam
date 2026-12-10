@@ -1,0 +1,20 @@
+{
+  "id": "fanuc_r2000ic_210f",
+  "name": "FANUC R-2000iC/210F",
+  "manufacturer": "FANUC",
+  "payload_kg": 210,
+  "reach_mm": 2655,
+  "kinematics": "opw",
+  "_note": "165F 와 동일한 링크 치수로 가정. 실제 사양서로 검증 필요.",
+  "opw": {
+    "a1": 312.0, "a2": -75.0, "b": 0.0,
+    "c1": 670.0, "c2": 1075.0, "c3": 1280.0, "c4": 215.0,
+    "offsets_deg": [0, 0, -90, 0, 0, 0],
+    "sign_corrections": [1, 1, -1, -1, -1, -1]
+  },
+  "world_offset_z": -670.0,
+  "flange_correction_wpr": [0, 0, 180],
+  "j2_j3_coupling": true,
+  "joint_limits_deg": [[-185, 185], [-60, 76], [-132, 230], [-360, 360], [-125, 125], [-360, 360]],
+  "max_joint_speed_deg_s": [95, 85, 90, 120, 120, 190]
+}

@@ -1,0 +1,30 @@
+{
+  "part": "dome.step",
+  "part_placement": {"x": 0, "y": 0, "z": 10, "w": 0, "p": 0, "r": 0},
+  "stock": {"margin_xy": 5, "margin_top": 5},
+  "zmap_resolution": 0.5,
+  "safe_clearance": 20,
+  "cell": {
+    "robot": "fanuc_r2000ic_165f",
+    "positioner": {"base": {"x": 1700, "y": 0, "z": -500}, "group": 2},
+    "flange_to_spindle": {"z": 250},
+    "workpiece_on_table": {"z": 0},
+    "uframe": {},
+    "uframe_num": 1,
+    "utool_num": 1
+  },
+  "tools": [
+    {"number": 1, "name": "D12 평엔드밀 (황삭)", "type": "flat", "diameter": 12, "flutes": 2, "flute_length": 40,
+     "stickout": 60, "spindle_rpm": 18000, "feed_mm_min": 4000, "plunge_mm_min": 1000, "stepdown": 6, "stepover": 7},
+    {"number": 2, "name": "D10 볼엔드밀 (중삭)", "type": "ball", "diameter": 10, "flutes": 2, "flute_length": 30,
+     "stickout": 60, "spindle_rpm": 20000, "feed_mm_min": 3500, "plunge_mm_min": 1000, "stepdown": 3, "stepover": 3},
+    {"number": 3, "name": "D6 볼엔드밀 (정삭)", "type": "ball", "diameter": 6, "flutes": 2, "flute_length": 20,
+     "stickout": 50, "spindle_rpm": 22000, "feed_mm_min": 2500, "plunge_mm_min": 800, "stepdown": 1, "stepover": 1}
+  ],
+  "operations": [
+    {"type": "roughing", "tool": 1, "allowance": 1.0},
+    {"type": "semi_finishing", "tool": 2, "allowance": 0.3},
+    {"type": "finishing_5axis", "tool": 3, "allowance": 0.0, "scallop": 0.02, "lead_deg": 0.0, "max_tilt_deg": 75}
+  ],
+  "post": {"prefix": "RC", "max_points": 1500, "tool_change": "manual"}
+}
