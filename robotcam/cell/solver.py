@@ -87,8 +87,13 @@ class PathSolver:
     def _cost(self, q, q_ref, conf_ref=None):
         c = float(np.sum(self.weights * np.abs(q - q_ref)))
         c += 5.0 / (abs(np.sin(np.radians(q[4]))) + 0.05)  # 손목 특이점 회피 (약하게)
-        if conf_ref is not None and fanuc_config(self.cell, q)[:5] != conf_ref:
+        conf = fanuc_config(self.cell, q)
+        if conf_ref is not None and conf[:5] != conf_ref:
             c += 1000.0  # 자세(Flip/Up/Toward) 변경은 최후의 수단
+        if conf[4] == "B":
+            c += 5000.0  # 로봇이 뒤로 젖혀 머리 위로 넘어가는 자세는 피한다
+        if conf[2] == "D":
+            c += 2000.0  # 팔꿈치 아래 자세도 피한다
         return c
 
     def solve(self, tp: Toolpath, q_start=None) -> RobotPath:
@@ -105,7 +110,7 @@ class PathSolver:
                     best = (sols[0], T, spin_prev)
             if best is None:
                 ref = q_prev if q_prev is not None else self.q_home
-                conf_ref = fanuc_config(self.cell, ref)[:5]
+                conf_ref = fanuc_config(self.cell, ref)[:5] if q_prev is not None else None
                 cands = []
                 for s in spins_all:
                     T = self.tcp_world(mv.pos, mv.axis, tp.positioner_deg, s)

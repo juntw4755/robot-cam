@@ -21,6 +21,7 @@ class Tool:
     flute_length: float = 30.0
     stickout: float = 60.0            # 스핀들 기준면 -> 공구 끝 길이 (TCP 계산에 사용)
     holder_diameter: float = 40.0
+    holder_length: float = 60.0       # 간섭 검사용 홀더 길이 (돌출길이 위쪽)
     # 가공 조건
     spindle_rpm: float = 18000.0
     feed_mm_min: float = 3000.0

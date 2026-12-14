@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -52,6 +52,32 @@ class FinishParams:
     lead_deg: float = 0.0           # 0 = 공구축이 가공면 법선과 정확히 일치
     max_tilt_deg: float = 75.0      # 이보다 기울어진 면은 이 방향에서 가공하지 않음
     gouge_tol: float = 0.03
+
+
+@dataclass
+class MachiningLimits:
+    """공정 좌표계(공구축 = +Z)에서의 가공 한계.
+
+    floor_z  : 공구 끝이 내려갈 수 있는 최저 높이 (예: 포지셔너 회전축 평면)
+    max_depth: 소재 윗면에서 최대 가공 깊이 (공구 날 길이 / 홀더 간섭 방지)
+    keepout  : 침범 금지 평면 목록 [(점, 바깥쪽 법선)] — 포지셔너 테이블 보호
+    """
+    floor_z: float | None = None
+    max_depth: float | None = None
+    keepout: list = field(default_factory=list)
+    clearance: float = 2.0
+    up: np.ndarray | None = None        # WORLD 위쪽 방향 (M 좌표)
+    min_axis_up: float = -0.3           # 공구축·up 최소값: 아래에서 위로 올려 깎는 자세(언더컷) 제한
+
+    def ok_mask(self, P: np.ndarray, tool: Tool) -> np.ndarray:
+        """공구 끝 위치 P (N,3), 공구축 +Z 에서 테이블 등 금지 평면과의 간섭이 없으면 True."""
+        ok = np.ones(len(P), dtype=bool)
+        for p0, n in self.keepout:
+            n = np.asarray(n, float)
+            d = (P - p0) @ n
+            need = tool.radius * np.sqrt(max(1.0 - n[2] ** 2, 0.0)) - min(0.0, n[2] * tool.stickout) + self.clearance
+            ok &= d >= need
+        return ok
 
 
 def _rows_for(zmap: ZMap, lo: float, hi: float, step: float) -> np.ndarray:
@@ -103,8 +129,10 @@ def _emit_segments(tp: Toolpath, segments: list[np.ndarray], zmap: ZMap, tool: T
         tp.add(MoveType.RETRACT, [prev_end[0], prev_end[1], safe_z], axis, tool.plunge_mm_min)
 
 
-def roughing(zmap: ZMap, stock: Stock, tool: Tool, prm: RoughingParams, safe_z: float) -> Toolpath:
+def roughing(zmap: ZMap, stock: Stock, tool: Tool, prm: RoughingParams, safe_z: float,
+             limits: MachiningLimits | None = None) -> Toolpath:
     """Z 레벨 지그재그 황삭. 각 층에서 남길 여유를 지키며 소재를 제거한다."""
+    limits = limits or MachiningLimits()
     stepdown = prm.stepdown or tool.stepdown
     stepover = prm.stepover or tool.stepover
     tp = Toolpath(f"ROUGH T{tool.number}", tool.number, tool.spindle_rpm)
@@ -114,12 +142,19 @@ def roughing(zmap: ZMap, stock: Stock, tool: Tool, prm: RoughingParams, safe_z: 
     ys = zmap.ys()[rows]
     xmask = (xs >= stock.xmin - 1e-9) & (xs <= stock.xmax + 1e-9)
     zmin = max(float(ch[:, xmask].min()), stock.zmin)
+    if limits.floor_z is not None:
+        zmin = max(zmin, limits.floor_z)
+    depth_limited = False
+    if limits.max_depth is not None and stock.zmax - limits.max_depth > zmin:
+        zmin = stock.zmax - limits.max_depth
+        depth_limited = True
     levels = []
     z = stock.zmax - stepdown
     while z > zmin + 1e-6:
         levels.append(z)
         z -= stepdown
     levels.append(zmin)
+    levels = [lv for lv in levels if lv >= zmin - 1e-9]
 
     prev = stock.zmax
     for lvl in levels:
@@ -127,16 +162,23 @@ def roughing(zmap: ZMap, stock: Stock, tool: Tool, prm: RoughingParams, safe_z: 
         for k, y in enumerate(ys):
             target = np.maximum(ch[k], lvl)
             mask = xmask & (ch[k] < prev - 1e-6)
+            if limits.keepout:
+                mask &= limits.ok_mask(np.column_stack([xs, np.full(len(xs), y), target]), tool)
             for a, b in _runs(mask):
                 pts = np.column_stack([xs[a:b + 1], np.full(b - a + 1, y), target[a:b + 1]])
                 segs.append(pts if k % 2 == 0 else pts[::-1])
         _emit_segments(tp, segs, zmap, tool, safe_z, link_dist=stepover * 1.5)
         prev = lvl
+    if depth_limited and float(ch[:, xmask].min()) < zmin - 1e-6:
+        tp.warnings.append(f"공구 날 길이 제한으로 소재 윗면에서 {limits.max_depth:.0f} mm 깊이까지만 황삭함. "
+                           "더 깊은 곳은 다른 방향 공정이나 긴 공구가 필요.")
     return tp
 
 
-def semi_finishing(zmap: ZMap, stock: Stock, tool: Tool, prm: SemiFinishParams, safe_z: float) -> Toolpath:
+def semi_finishing(zmap: ZMap, stock: Stock, tool: Tool, prm: SemiFinishParams, safe_z: float,
+                   limits: MachiningLimits | None = None) -> Toolpath:
     """3축 평행(래스터) 중삭: 공구를 형상에 떨어뜨린 높이 + 여유로 한 번에 따라간다."""
+    limits = limits or MachiningLimits()
     stepover = prm.stepover or tool.stepover
     tp = Toolpath(f"SEMI T{tool.number}", tool.number, tool.spindle_rpm)
     rows = _rows_for(zmap, stock.ymin, stock.ymax, stepover)
@@ -145,8 +187,16 @@ def semi_finishing(zmap: ZMap, stock: Stock, tool: Tool, prm: SemiFinishParams, 
     xmask = (xs >= stock.xmin - 1e-9) & (xs <= stock.xmax + 1e-9)
     segs = []
     for k, y in zip(range(len(rows)), zmap.ys()[rows]):
-        for a, b in _runs(xmask & (ch[k] < stock.zmax)):
-            pts = np.column_stack([xs[a:b + 1], np.full(b - a + 1, y), ch[k, a:b + 1]])
+        z = ch[k]
+        if limits.floor_z is not None:
+            z = np.maximum(z, limits.floor_z)
+        mask = xmask & (z < stock.zmax)
+        if limits.max_depth is not None:
+            mask &= z >= stock.zmax - limits.max_depth
+        if limits.keepout:
+            mask &= limits.ok_mask(np.column_stack([xs, np.full(len(xs), y), z]), tool)
+        for a, b in _runs(mask):
+            pts = np.column_stack([xs[a:b + 1], np.full(b - a + 1, y), z[a:b + 1]])
             segs.append(pts if k % 2 == 0 else pts[::-1])
     _emit_segments(tp, segs, zmap, tool, safe_z, link_dist=stepover * 1.5)
     return tp
@@ -165,11 +215,59 @@ def _tilt(n: np.ndarray, feed_dir: np.ndarray, lead_deg: float) -> np.ndarray:
     return n * np.cos(a) + np.cross(side, n) * np.sin(a)
 
 
-def _gouge_mask(zmap: ZMap, tips: np.ndarray, axes: np.ndarray, tool: Tool, tol: float) -> np.ndarray:
-    """공구 끝/공구축 자세에서 주변 형상이 공구 내부로 들어오는지 검사 (True = 간섭)."""
+def _max_filter(z: np.ndarray, r_cells: int) -> np.ndarray:
+    """정사각형 창 (2r+1) 최대값 필터 (분리형, numpy 만 사용)."""
+    if r_cells <= 0:
+        return z.copy()
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    w = 2 * r_cells + 1
+    p = np.pad(z, ((0, 0), (r_cells, r_cells)), mode="edge")
+    a = sliding_window_view(p, w, axis=1).max(axis=-1)
+    p = np.pad(a, ((r_cells, r_cells), (0, 0)), mode="edge")
+    return sliding_window_view(p, w, axis=0).max(axis=-1)
+
+
+class BodyChecker:
+    """공구 생크·홀더 간섭 검사 (보수적 근사).
+
+    공구축을 따라 표본점을 잡고, 표본점 반경 안의 형상 최고 높이(최대값 필터)가
+    그 위치 공구 몸체의 가장 낮은 높이보다 높으면 간섭으로 본다. 공작물마다 한 번만 필터를 계산한다.
+    """
+
+    def __init__(self, zmap: ZMap, tool: Tool, step: float = 2.0):
+        self.zmap = zmap
+        self.tool = tool
+        res = zmap.res
+        self.parts = []  # (t 시작, t 끝, 반경, 필터맵)
+        R = tool.radius
+        t0 = max(2.0 * R, 1.0)  # 볼/코너 부분은 국부 검사에서 처리
+        if tool.stickout > t0:
+            self.parts.append((t0, tool.stickout, R, _max_filter(zmap.z, int(np.ceil(R / res)))))
+        Rh = tool.holder_diameter / 2
+        self.parts.append((tool.stickout, tool.stickout + tool.holder_length, Rh,
+                           _max_filter(zmap.z, int(np.ceil(Rh / res)))))
+        self.step = step
+
+    def collides(self, tips: np.ndarray, axes: np.ndarray, tol: float) -> np.ndarray:
+        out = np.zeros(len(tips), dtype=bool)
+        sin_t = np.sqrt(np.clip(1.0 - axes[:, 2] ** 2, 0.0, 1.0))
+        for t0, t1, r, D in self.parts:
+            for t in np.arange(t0, t1 + 1e-9, self.step):
+                c = tips + axes * t
+                ix, iy = self.zmap.index(c[:, 0], c[:, 1])
+                lowest = c[:, 2] - r * sin_t
+                out |= D[iy, ix] > lowest + tol
+        return out
+
+
+def _gouge_mask(zmap: ZMap, tips: np.ndarray, axes: np.ndarray, tool: Tool, tol: float,
+                body: BodyChecker | None = None) -> np.ndarray:
+    """공구 끝/공구축 자세에서 주변 형상이 공구 날 부분으로 들어오는지 (국부, 정밀) + 생크/홀더 간섭 (근사)."""
     R = tool.radius
     prof = cutter_profile(tool.type, R, tool.effective_corner_radius)
-    k = int(np.ceil(R / zmap.res)) + 1
+    reach = max(2.0 * R, 1.0)
+    k = int(np.ceil((R + reach) / zmap.res)) + 1
     ny, nx = zmap.z.shape
     out = np.zeros(len(tips), dtype=bool)
     ix, iy = zmap.index(tips[:, 0], tips[:, 1])
@@ -184,12 +282,15 @@ def _gouge_mask(zmap: ZMap, tips: np.ndarray, axes: np.ndarray, tool: Tool, tol:
         rel = P - tips[i]
         h = rel @ axes[i]
         rho = np.linalg.norm(rel - np.outer(h, axes[i]), axis=1)
-        inside = (rho < R - 1e-9) & (h > prof(rho) + tol) & (h < tool.flute_length)
+        inside = (rho < R - 1e-9) & (h > prof(rho) + tol) & (h < max(tool.flute_length, reach))
         out[i] = bool(inside.any())
+    if body is not None:
+        out |= body.collides(tips, axes, tol=max(tol, 0.5))
     return out
 
 
-def finishing_5axis(zmap: ZMap, stock: Stock, tool: Tool, prm: FinishParams, safe_z: float) -> Toolpath:
+def finishing_5axis(zmap: ZMap, stock: Stock, tool: Tool, prm: FinishParams, safe_z: float,
+                    limits: MachiningLimits | None = None, other_dirs: list | None = None) -> Toolpath:
     """5축 정삭: 공구축을 항상 가공면 법선과 일치시킨다 (lead_deg=0).
 
     공구 끝점 = 접촉점 + allowance*법선. 볼/플랫 모두 공구축이 법선이면 끝점이 곧 접촉점이다.
@@ -202,12 +303,30 @@ def finishing_5axis(zmap: ZMap, stock: Stock, tool: Tool, prm: FinishParams, saf
     rows = _rows_for(zmap, stock.ymin, stock.ymax, stepover)
     xs = zmap.xs()
     cos_max = np.cos(np.radians(prm.max_tilt_deg))
+    limits = limits or MachiningLimits()
+    others = [np.asarray(d, float) for d in (other_dirs or [])]
     n_gouge = 0
+    n_under = 0
+    body = BodyChecker(zmap, tool)
     prev_end = None
     for k, j in enumerate(rows):
         y = zmap.ys()[j]
         nz = zmap.normals[j, :, 2]
         valid = zmap.has_part[j] & (nz >= cos_max)
+        # 여러 방향 공정이 있으면, 면 법선과 가장 잘 맞는 방향의 공정에서만 정삭 (중복 가공 방지)
+        for d in others:
+            valid &= nz >= zmap.normals[j] @ d - 1e-6
+        zrow = zmap.z[j]
+        if limits.max_depth is not None:
+            valid &= zrow >= stock.zmax - limits.max_depth
+        if limits.floor_z is not None:
+            valid &= zrow >= limits.floor_z
+        if limits.keepout:
+            valid &= limits.ok_mask(np.column_stack([xs, np.full(len(xs), y), zrow]), tool)
+        if limits.up is not None:
+            under = valid & (zmap.normals[j] @ limits.up < limits.min_axis_up)
+            n_under += int(under.sum())
+            valid &= ~under
         for a, b in _runs(valid):
             idx = np.arange(a, b + 1)
             if k % 2:
@@ -217,7 +336,7 @@ def finishing_5axis(zmap: ZMap, stock: Stock, tool: Tool, prm: FinishParams, saf
             fdir = np.array([1.0 if k % 2 == 0 else -1.0, 0.0, 0.0])
             A = np.array([_tilt(n, fdir, prm.lead_deg) for n in N])
             T = S + prm.allowance * N
-            g = _gouge_mask(zmap, T, A, tool, prm.gouge_tol)
+            g = _gouge_mask(zmap, T, A, tool, prm.gouge_tol, body)
             n_gouge += int(g.sum())
             for c, d in _runs(~g):
                 P, Ax = T[c:d + 1], A[c:d + 1]
@@ -238,8 +357,10 @@ def finishing_5axis(zmap: ZMap, stock: Stock, tool: Tool, prm: FinishParams, saf
                 prev_end = (lift, Ax[-1])
     if prev_end is not None:
         tp.add(MoveType.RETRACT, [prev_end[0][0], prev_end[0][1], safe_z], prev_end[1], tool.plunge_mm_min)
+    if n_under:
+        tp.warnings.append(f"아래를 향한 면(언더컷) {n_under}개 격자점은 로봇 자세상 가공하지 않음.")
     if n_gouge:
-        tp.warnings.append(f"간섭(가우지) 가능성으로 {n_gouge}개 점을 건너뜀. 더 작은 공구 또는 다른 포지셔너 각도로 보완 필요.")
+        tp.warnings.append(f"공구·홀더 간섭 가능성으로 {n_gouge}개 점을 건너뜀. 더 작은/긴 공구 또는 다른 방향 공정으로 보완 필요.")
     nsteep = int((zmap.has_part & (zmap.normals[..., 2] < cos_max)).sum())
     if nsteep:
         tp.warnings.append(f"경사 {prm.max_tilt_deg:.0f}° 초과 면 {nsteep}개 격자점은 이 방향에서 정삭하지 않음 (포지셔너 회전 공정 필요).")

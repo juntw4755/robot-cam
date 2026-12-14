@@ -35,6 +35,7 @@ class FanucPostConfig:
     spindle_on: list[str] = field(default_factory=lambda: ["GO[1]={rpm}", "DO[1]=ON", "WAIT 3.00(sec)"])
     spindle_off: list[str] = field(default_factory=lambda: ["DO[1]=OFF", "WAIT 2.00(sec)"])
     positioner_in_group: bool = True           # 포지셔너를 별도 모션 그룹(GP2)으로 출력
+    utool_per_tool: bool = False               # True: UTOOL 번호 = 공구 번호 (공구마다 길이가 다를 때)
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "FanucPostConfig":
@@ -75,20 +76,20 @@ def _mn(lines: list[str]) -> list[str]:
     return [f"{i:4d}:  {ln} ;" for i, ln in enumerate(lines, 1)]
 
 
-def _pos_block(idx: int, cell: Cell, pt, cfg: FanucPostConfig) -> list[str]:
+def _pos_block(idx: int, cell: Cell, pt, cfg: FanucPostConfig, ut: int) -> list[str]:
     x, y, z, w, p, r = tf_to_xyzwpr(world_to_uframe(cell, pt.T_tcp_world))
     conf = fanuc_config(cell, pt.q) if pt.q is not None else "N U T, 0, 0, 0"
     out = [
         f"P[{idx}]{{",
         "   GP1:",
-        f"\tUF : {cell.uframe_num}, UT : {cell.utool_num},\t\tCONFIG : '{conf}',",
+        f"\tUF : {cell.uframe_num}, UT : {ut},\t\tCONFIG : '{conf}',",
         f"\tX = {x:10.3f}  mm,\tY = {y:10.3f}  mm,\tZ = {z:10.3f}  mm,",
         f"\tW = {w:10.3f} deg,\tP = {p:10.3f} deg,\tR = {r:10.3f} deg",
     ]
     if cfg.positioner_in_group:
         out += [
             "   GP2:",
-            f"\tUF : {cell.uframe_num}, UT : {cell.utool_num},",
+            f"\tUF : {cell.uframe_num}, UT : {ut},",
             f"\tJ1 = {pt.positioner_deg:10.3f} deg",
         ]
     out.append("};")
@@ -99,7 +100,8 @@ def motion_program(name: str, cell: Cell, rpath: RobotPath, idx: list[int], cfg:
     mn, pos = [], []
     tp = rpath.toolpath
     mn.append(f"UFRAME_NUM={cell.uframe_num}")
-    mn.append(f"UTOOL_NUM={cell.utool_num}")
+    ut = tp.tool_number if cfg.utool_per_tool else cell.utool_num
+    mn.append(f"UTOOL_NUM={ut}")
     for k, i in enumerate(idx, 1):
         mv = tp.moves[i]
         pt = rpath.points[i]
@@ -120,7 +122,7 @@ def motion_program(name: str, cell: Cell, rpath: RobotPath, idx: list[int], cfg:
             mn.append(f"L P[{k}] {max(mv.feed / 60.0, 0.1):.1f}mm/sec CNT{cfg.cut_cnt}")
         else:  # plunge / retract
             mn.append(f"L P[{k}] {max(mv.feed / 60.0, 0.1):.1f}mm/sec CNT10")
-        pos += _pos_block(k, cell, pt, cfg)
+        pos += _pos_block(k, cell, pt, cfg, ut)
     lines = _header(name, tp.name, len(mn), cfg.positioner_in_group) + _mn(mn) + ["/POS"] + pos + ["/END"]
     return "\n".join(lines) + "\n"
 

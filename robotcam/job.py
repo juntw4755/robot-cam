@@ -11,13 +11,13 @@ from pathlib import Path
 
 import numpy as np
 
-from robotcam.cam.operations import (FinishParams, RoughingParams, SemiFinishParams, Stock, finishing_5axis,
+from robotcam.cam.operations import (FinishParams, MachiningLimits, RoughingParams, SemiFinishParams, Stock, finishing_5axis,
                                      roughing, semi_finishing)
 from robotcam.cam.toolpath import Toolpath
 from robotcam.cam.zmap import ZMap
 from robotcam.cell.cell import Cell
 from robotcam.cell.solver import PathSolver, RobotPath
-from robotcam.core.geometry import pose_from_dict
+from robotcam.core.geometry import frame_from_z, inv_tf, make_tf, pose_from_dict
 from robotcam.core.mesh import Mesh
 from robotcam.io.loaders import load_shape
 from robotcam.post.fanuc_ls import FanucPostConfig, post_job
@@ -41,6 +41,7 @@ class Job:
     post: FanucPostConfig
     zmap_resolution: float = 0.5
     safe_clearance: float = 20.0
+    tessellation_mm: float = 0.02
     mesh: Mesh | None = None
     stock: Stock | None = None
     toolpaths: list[Toolpath] = field(default_factory=list)
@@ -60,6 +61,7 @@ class Job:
             post=FanucPostConfig.from_dict(d.get("post")),
             zmap_resolution=float(d.get("zmap_resolution", 0.5)),
             safe_clearance=float(d.get("safe_clearance", 20.0)),
+            tessellation_mm=float(d.get("tessellation_mm", 0.02)),
         )
 
     @classmethod
@@ -69,7 +71,7 @@ class Job:
 
     # ---- 단계별 실행 -------------------------------------------------------
     def load_part(self, mesh: Mesh | None = None) -> Mesh:
-        m = mesh if mesh is not None else load_shape(self.part_path)
+        m = mesh if mesh is not None else load_shape(self.part_path, self.tessellation_mm, 0.1)
         self.mesh = m.transformed(self.part_placement)
         bmin, bmax = self.mesh.bounds()
         s = self.stock_cfg
@@ -85,18 +87,132 @@ class Job:
         return ZMap.from_mesh(self.mesh, self.zmap_resolution, (st.xmin - rmax, st.ymin - rmax),
                               (st.xmax + rmax, st.ymax + rmax), floor=st.zmin)
 
+    def approach_axis_world(self, approach: str) -> np.ndarray:
+        """공정 방향: 공구축(공구 끝 -> 스핀들) 의 WORLD 방향.
+
+        top : 위에서 (WORLD +Z)
+        side: 옆에서, 포지셔너 -> 로봇 쪽 수평 방향 (로봇이 수평으로 공구를 넣는다)
+        """
+        if approach == "top":
+            return np.array([0.0, 0.0, 1.0])
+        if approach == "side":
+            v = self.cell.robot_base[:3, 3] - self.cell.positioner.base[:3, 3]
+            v[2] = 0.0
+            n = np.linalg.norm(v)
+            return v / n if n > 1e-9 else np.array([-1.0, 0.0, 0.0])
+        raise ValueError(f"알 수 없는 approach: {approach}")
+
+    def setup_frame(self, positioner_deg: float, approach: str) -> np.ndarray:
+        """공정 좌표계 M (WORKPIECE 기준): +Z = 공구축 방향. CAM 은 M 에서 '위에서 아래로' 계산한다."""
+        W = self.cell.world_from_workpiece(positioner_deg)
+        a = W[:3, :3].T @ self.approach_axis_world(approach)
+        up = W[:3, :3].T @ np.array([0.0, 0.0, 1.0])
+        x_hint = up if abs(float(np.dot(up, a))) < 0.9 else np.array([1.0, 0.0, 0.0])
+        return make_tf(frame_from_z(a, x_hint))
+
+    def _add_retreat(self, tp: Toolpath, key, stock_m: Stock, safe_z: float, to_m: np.ndarray, corners_wp) -> None:
+        """공정 시작/끝에 후퇴점 추가: 포지셔너가 돌 때 소재 모서리가 공구에 닿지 않는 거리까지 물러난다."""
+        if not tp.moves:
+            return
+        from robotcam.cam.toolpath import MoveType
+
+        ax_p = to_m[:3, :3] @ self.cell.positioner.base[:3, 3] + to_m[:3, 3]
+        ax_d = to_m[:3, :3] @ self.cell.positioner.base[:3, 2]
+        Mi = to_m @ self.cell.world_from_workpiece(key[0])  # WORKPIECE -> M
+        cm = corners_wp @ Mi[:3, :3].T + Mi[:3, 3]
+
+        def dist_axis(p):
+            v = p - ax_p
+            return float(np.linalg.norm(v - np.dot(v, ax_d) * ax_d))
+
+        r_swept = max(dist_axis(c) for c in cm) + self.cell.positioner.retreat_margin
+
+        def retreat_of(p):
+            q = np.array([p[0], p[1], max(safe_z, p[2])])
+            for _ in range(200):
+                if dist_axis(q) >= r_swept or abs(ax_d[2]) > 0.99:
+                    break
+                q[2] += 10.0
+            if abs(ax_d[2]) > 0.99:
+                q[2] = max(q[2], safe_z + 30.0)
+            return q
+
+        first, last = tp.moves[0], tp.moves[-1]
+        tp.moves.insert(0, type(first)(MoveType.RAPID, retreat_of(first.pos), first.axis.copy(), 0.0))
+        tp.add(MoveType.RAPID, retreat_of(last.pos), last.axis)
+
+    def _default_depth(self, kind: str, tool) -> float:
+        """소재 면에서 최대 가공 깊이 기본값.
+
+        황삭: 공구 돌출길이 - 10 mm (홀더가 소재에 닿지 않도록).
+        중삭: 황삭이 파낸 깊이까지 (그보다 깊은 곳은 소재가 남아 있음). 정삭은 간섭 검사로 대신한다.
+        """
+        rough = [self.tools.get(o["tool"]).stickout - 10.0 for o in self.operations if o["type"] == "roughing"]
+        if kind == "roughing" or not rough:
+            return tool.stickout - 10.0
+        return max(rough)
+
     def generate_toolpaths(self, progress=None) -> list[Toolpath]:
         if self.mesh is None:
             self.load_part()
-        zmap = self.build_zmap()
-        safe_z = self.stock.zmax + self.safe_clearance
         self.toolpaths = []
+        cache: dict = {}
+        to_m_cache: dict = {}
+        st = self.stock
+        corners = np.array([[x, y, z] for x in (st.xmin, st.xmax) for y in (st.ymin, st.ymax) for z in (st.zmin, st.zmax)])
+        rmax = max((t.radius for t in self.tools.tools), default=5.0) + 2 * self.zmap_resolution
         for i, op in enumerate(self.operations):
             kind = op["type"]
+            theta = float(op.get("positioner_deg", 0.0))
+            approach = op.get("approach", "top")
             prm_cls, fn = OP_TYPES[kind]
-            prm = prm_cls(**{k: v for k, v in op.items() if k not in ("type", "positioner_deg")})
-            tp = fn(zmap, self.stock, self.tools.get(prm.tool), prm, safe_z)
-            tp.positioner_deg = float(op.get("positioner_deg", 0.0))
+            prm = prm_cls(**{k: v for k, v in op.items() if k not in ("type", "positioner_deg", "approach", "max_depth")})
+            tool = self.tools.get(prm.tool)
+            key = (round(theta, 6), approach)
+            if key not in cache:
+                M = self.setup_frame(theta, approach)
+                Mi = inv_tf(M)
+                c = corners @ Mi[:3, :3].T + Mi[:3, 3]
+                stock_m = Stock(*c.min(axis=0), *c.max(axis=0))
+                zmap = ZMap.from_mesh(self.mesh.transformed(Mi), self.zmap_resolution,
+                                      (stock_m.xmin - rmax, stock_m.ymin - rmax),
+                                      (stock_m.xmax + rmax, stock_m.ymax + rmax), floor=stock_m.zmin)
+                # 포지셔너 테이블 보호 평면, 회전축 평면 (M 좌표)
+                W = self.cell.world_from_workpiece(theta)
+                to_m = Mi @ inv_tf(W)
+                T = self.cell.positioner.table(theta)
+                keepout = [(to_m[:3, :3] @ T[:3, 3] + to_m[:3, 3], to_m[:3, :3] @ T[:3, 2])]
+                floor = None
+                if approach == "side":
+                    floor = float((to_m[:3, :3] @ self.cell.positioner.base[:3, 3] + to_m[:3, 3])[2])
+                cache[key] = (M, stock_m, zmap, keepout, floor)
+                to_m_cache[key] = to_m
+            M, stock_m, zmap, keepout, floor = cache[key]
+            safe_z = stock_m.zmax + self.safe_clearance
+            if kind in ("roughing", "semi_finishing"):
+                limits = MachiningLimits(floor_z=floor, keepout=keepout,
+                                         max_depth=float(op.get("max_depth", self._default_depth(kind, tool))))
+                tp = fn(zmap, stock_m, tool, prm, safe_z, limits)
+            else:
+                limits = MachiningLimits(floor_z=floor, keepout=keepout,
+                                         max_depth=op.get("max_depth"),  # 정삭: 깊이 제한 대신 공구·홀더 간섭 검사
+                                         up=to_m_cache[key][:3, :3] @ np.array([0.0, 0.0, 1.0]),
+                                         min_axis_up=float(op.get("min_axis_up", -0.3)))
+                # 다른 정삭 공정들의 공구축 방향 (M 좌표) -> 면마다 가장 잘 맞는 방향 하나에서만 정삭
+                others = []
+                for o in self.operations:
+                    if o is op or o["type"] != "finishing_5axis":
+                        continue
+                    Mo = self.setup_frame(float(o.get("positioner_deg", 0.0)), o.get("approach", "top"))
+                    others.append(M[:3, :3].T @ Mo[:3, 2])
+                tp = fn(zmap, stock_m, tool, prm, safe_z, limits, others)
+            self._add_retreat(tp, key, stock_m, safe_z, to_m_cache[key], corners)
+            for mv in tp.moves:  # M -> WORKPIECE
+                mv.pos = M[:3, :3] @ mv.pos + M[:3, 3]
+                mv.axis = M[:3, :3] @ mv.axis
+            tp.positioner_deg = theta
+            if approach != "top" or theta:
+                tp.name = f"{tp.name} {approach.upper()} {theta:g}"
             self.toolpaths.append(tp)
             if progress:
                 progress(i + 1, len(self.operations), tp.name)

@@ -26,6 +26,7 @@ class Positioner:
     limits_deg: tuple = (-360.0, 360.0)
     group: int = 2           # FANUC 모션 그룹 번호
     name: str = "1-axis positioner"
+    retreat_margin: float = 50.0   # 포지셔너 회전 전 후퇴 여유 (소재 회전 반경 + 이 값)
 
     def table(self, angle_deg: float) -> np.ndarray:
         return self.base @ make_tf(rot_z(np.radians(angle_deg)))
