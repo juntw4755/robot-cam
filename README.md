@@ -6,6 +6,8 @@
 
 ![3D 화면](docs/images/viewer.png)
 
+![설정 화면](docs/images/settings_cell.png)
+
 ## 설치 (Windows)
 
 ```bat
@@ -24,7 +26,7 @@ python -m robotcam.gui.main_window examples\dome_job.json
 python -m robotcam.cli examples\dome_job.json -o out
 ```
 
-GUI 사용 순서: `STEP 불러오기` → 로봇 선택 → 공구 표에 공구와 가공 조건 입력 → 공정 표에서 황삭/중삭/정삭과 공구 지정
+GUI 사용 순서: `설정`(로봇·포지셔너·스핀들 배치, FANUC 출력, 로봇 연결) → `STEP 불러오기` → 로봇 선택 → 공구 표에 공구와 가공 조건 입력 → 공정 표에서 황삭/중삭/정삭과 공구 지정
 → `경로 생성` → 아래 슬라이더로 로봇 동작 확인 → `LS 내보내기`.
 
 ## 주요 기능 (1단계)
@@ -32,7 +34,7 @@ GUI 사용 순서: `STEP 불러오기` → 로봇 선택 → 공구 표에 공�
 | 영역 | 내용 |
 |---|---|
 | 형상 | STEP(.step/.stp, OpenCASCADE), STL 불러오기 |
-| 로봇 | 로봇 모델을 JSON 으로 등록 (`robotcam/robots/data/`). R-2000iC/165F, 210F 포함. OPW 해석적 역기구학 |
+| 로봇 | 실제 형상 3D 모델(링크별 메시, 실시간 자세 반영). 로봇 모델을 JSON 으로 등록 (`robotcam/robots/data/`). R-2000iC/165F, 210F 포함. OPW 해석적 역기구학 |
 | 셀 | 스핀들 장착 위치, 1축 포지셔너, 공작물 배치, 사용자 좌표계(UF/UT) |
 | 공구 | 공구 번호, 형상(평/볼/불노즈), 직경, 돌출길이, 회전수, 이송, 절입, 스텝오버 |
 | 공정 | Z레벨 황삭, 3축 래스터 중삭, **5축 법선 정삭**(공구축 = 면 법선, 가우지 검사) |

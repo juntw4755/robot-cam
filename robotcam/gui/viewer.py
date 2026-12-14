@@ -10,6 +10,12 @@ from robotcam.core.mesh import Mesh
 OP_COLORS = [(0.95, 0.55, 0.15), (0.2, 0.6, 0.95), (0.25, 0.8, 0.35), (0.85, 0.3, 0.8)]
 
 
+def make_tf_z(z: float) -> np.ndarray:
+    T = np.eye(4)
+    T[2, 3] = z
+    return T
+
+
 def _polydata_from_mesh(mesh: Mesh) -> vtk.vtkPolyData:
     pd = vtk.vtkPolyData()
     pts = vtk.vtkPoints()
@@ -126,6 +132,52 @@ class SceneBuilder:
             t2.Update()
             acts.append(_actor(t2.GetOutput(), (0.75, 0.75, 0.8)))
         self._set("robot", acts)
+        self.groups.pop("robot_model_key", None)
+
+    # ---- 실제 형상 로봇 -------------------------------------------------------
+    def _matrix(self, T: np.ndarray) -> vtk.vtkMatrix4x4:
+        m = vtk.vtkMatrix4x4()
+        m.DeepCopy(np.asarray(T, float).ravel().tolist())
+        return m
+
+    def show_robot_model(self, visual, q_deg, T_robot_base: np.ndarray, T_flange_spindle: np.ndarray,
+                         stickout: float, tool_diameter: float = 10.0, spindle_diameter: float = 120.0) -> None:
+        """링크 메시 로봇 + 스핀들 + 공구. 액터는 한 번 만들고 이후에는 자세(행렬)만 바꾼다 (실시간 표시용)."""
+        key = ("robot_model", id(visual))
+        if self.groups.get("robot_model_key") != [key]:
+            acts = []
+            for i, m in enumerate(visual.meshes()):
+                if m is None:
+                    acts.append(None)
+                    continue
+                color = (0.25, 0.25, 0.27) if i == 0 else (0.98, 0.82, 0.05)  # FANUC 노랑
+                a = _actor(_polydata_from_mesh(m), color)
+                a.GetProperty().SetSpecular(0.3)
+                a.GetProperty().SetSpecularPower(20)
+                acts.append(a)
+            sp = vtk.vtkCylinderSource()
+            sp.SetResolution(32)
+            sp.SetRadius(0.5)
+            sp.SetHeight(1.0)
+            sp.Update()
+            spindle = _actor(sp.GetOutput(), (0.7, 0.72, 0.76))
+            tool = _actor(sp.GetOutput(), (0.85, 0.85, 0.9))
+            self._robot_acts = acts
+            self._spindle_act, self._tool_act = spindle, tool
+            self._set("robot", [a for a in acts if a is not None] + [spindle, tool])
+            self.groups["robot_model_key"] = [key]
+        for a, T in zip(self._robot_acts, visual.link_transforms(q_deg)):
+            if a is not None:
+                a.SetUserMatrix(self._matrix(T_robot_base @ T))
+        Tf = T_robot_base @ visual.kin.fk(q_deg)
+        Ts = Tf @ T_flange_spindle
+        # 실린더 소스: 축 = Y, 중심 원점, 높이 1, 반경 0.5 -> 스케일/회전으로 맞춤
+        Ry2z = np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1.0]])
+        L = float(np.linalg.norm(T_flange_spindle[:3, 3])) or 1.0
+        S = np.diag([spindle_diameter, L, spindle_diameter, 1.0])
+        self._spindle_act.SetUserMatrix(self._matrix(Ts @ make_tf_z(-L / 2) @ Ry2z @ S))
+        St = np.diag([tool_diameter, stickout, tool_diameter, 1.0])
+        self._tool_act.SetUserMatrix(self._matrix(Ts @ make_tf_z(stickout / 2) @ Ry2z @ St))
 
     def reset_camera(self) -> None:
         self.ren.ResetCamera()

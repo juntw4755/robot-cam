@@ -69,7 +69,8 @@ STEP ──► Mesh ──► (배치) WORKPIECE 좌표 ──► Z-map
 - `robotcam/robots/data/` 에 JSON 하나를 추가하면 GUI 로봇 목록에 나타난다.
 - 기구학은 OPW(Ortho-Parallel + 구면 손목) 파라미터 7개로 표현한다. FANUC, ABB, KUKA, Yaskawa 대부분의 6축 로봇이 해당된다.
 - FANUC 의 J2/J3 커플링, 월드 원점 높이, 플랜지 방향 보정을 JSON 에서 설정한다.
-- **검증 필요:** R-2000iC/165F 파라미터는 ROS-Industrial 공개값이다. 실제 사용 전 ROBOGUIDE 에서 몇 개 자세의 관절각 ↔ 좌표를 비교해 맞춰야 한다 (영점 자세 TCP = X 1807, Z 1150 기준).
+- 3D 형상: JSON 의 `visual` 항목에 링크별 메시(URDF 방식 관절 원점/축)를 지정한다. R-2000iC/165F 는 ROS-Industrial `fanuc_r2000ic_support`(BSD) 메시를 사용하며, 테스트로 화면 링크 체인의 플랜지가 IK/FK 모델과 일치함을 검증한다. FANUC 공식 CAD 를 링크별 STL 로 나눠 넣으면 더 정밀하게 표시된다.
+- **검증 필요:** R-2000iC/165F 파라미터는 ROS-Industrial 공개값이다. 실제 사용 전 ROBOGUIDE 에서 몇 개 자세의 관절각 ↔ 좌표를 비교해 맞춰야 한다 (영점 자세 페이스플레이트 = X 1807, Z 1300 기준).
 
 ## 6. 가공 공정
 

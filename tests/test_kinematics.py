@@ -20,7 +20,7 @@ def test_wpr_roundtrip():
 def test_zero_pose_r2000ic():
     k = OPWKinematics(load_robot("fanuc_r2000ic_165f"))
     x, y, z, *_ = tf_to_xyzwpr(k.fk(np.zeros(6)))
-    assert (x, y, z) == pytest.approx((1807.0, 0.0, 1150.0), abs=1e-6)
+    assert (x, y, z) == pytest.approx((1807.0, 0.0, 1300.0), abs=1e-6)
 
 
 @pytest.mark.parametrize("rid", list(list_robots()))
@@ -45,3 +45,18 @@ def test_ik_respects_limits_and_ref():
     sols = k.ik(k.fk(q), q_ref=q)
     assert np.allclose(sols[0], q, atol=1e-6)
     assert all(k.within_limits(s) for s in sols)
+
+
+def test_visual_chain_matches_kinematics():
+    """3D 형상용 링크 체인의 플랜지가 IK/FK 모델과 정확히 일치해야 화면과 실제 동작이 같다."""
+    from robotcam.core.geometry import make_tf
+    from robotcam.robots.visual import RobotVisual
+
+    k = OPWKinematics(load_robot("fanuc_r2000ic_165f"))
+    v = RobotVisual.for_robot(k)
+    assert v is not None and all(m is not None for m in v.meshes())
+    tool0 = make_tf(wpr_to_rot(180, -90, 0))  # URDF link_6 -> FANUC 페이스플레이트
+    rng = np.random.default_rng(3)
+    for _ in range(100):
+        q = rng.uniform(k.limits[:, 0], k.limits[:, 1])
+        assert np.allclose(v.link_transforms(q)[-1] @ tool0, k.fk(q), atol=1e-9)

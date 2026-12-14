@@ -17,9 +17,11 @@ from robotcam.cam.toolpath import MoveType
 from robotcam.connect import available as available_connections
 from robotcam.connect import create_connection
 from robotcam.core.geometry import tf_to_xyzwpr
+from robotcam.gui.settings_dialog import SettingsDialog
 from robotcam.gui.viewer import SceneBuilder
 from robotcam.job import OP_TYPES, Job
 from robotcam.robots.model import list_robots, load_robot
+from robotcam.robots.visual import RobotVisual
 
 TOOL_COLS = [("number", "번호", int), ("name", "이름", str), ("type", "형상(flat/ball/bull)", str),
              ("diameter", "직경", float), ("corner_radius", "코너R", float), ("stickout", "돌출길이", float),
@@ -41,6 +43,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.job_dir = Path.cwd()
         self.job: Job | None = None
         self.conn = None
+        self.visual: RobotVisual | None = None
 
         # --- 3D 뷰
         self.vtk_widget = QVTKRenderWindowInteractor(self)
@@ -132,7 +135,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         # --- 툴바
         tb = self.addToolBar("main")
-        for text, fn in (("작업 열기", self.on_open_job), ("작업 저장", self.on_save_job),
+        for text, fn in (("작업 열기", self.on_open_job), ("작업 저장", self.on_save_job), ("설정", self.on_settings),
                          ("경로 생성", self.on_generate), ("LS 내보내기", self.on_export)):
             act = tb.addAction(text)
             act.triggered.connect(fn)
@@ -252,6 +255,21 @@ class MainWindow(QtWidgets.QMainWindow):
             self.part_label.setText(Path(p).name)
             self.rebuild_job(load_part=True)
 
+    def on_settings(self):
+        conn = {"type": self.conn_combo.currentText(), "host": self.conn_host.text(),
+                **self.job_dict.get("connection", {})}
+        dlg = SettingsDialog(self.collect_job_dict(), conn, self)
+        if dlg.exec():
+            d, conn = dlg.result_dicts()
+            d["connection"] = conn
+            self.job_dict = d
+            self.robot_combo.setCurrentIndex(max(self.robot_combo.findData(d["cell"]["robot"]), 0))
+            self.tool_change_combo.setCurrentIndex(self.tool_change_combo.findData(d["post"]["tool_change"]))
+            self.conn_combo.setCurrentText(conn["type"])
+            self.conn_host.setText(conn["host"])
+            self.print("설정 변경됨")
+            self.rebuild_job(load_part=True)
+
     # ---------------------------------------------------------------- 계산
     def on_generate(self):
         try:
@@ -321,8 +339,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self.scene.reset_camera()
         self.vtk_widget.GetRenderWindow().Render()
 
-    def show_robot_q(self, q, stickout):
+    def show_robot_q(self, q, stickout, tool_diameter=10.0):
         cell = self.job.cell
+        if self.visual is None or self.visual.kin is not cell.kin:
+            self.visual = RobotVisual.for_robot(cell.kin)
+        if self.visual is not None:
+            self.scene.show_robot_model(self.visual, q, cell.robot_base, cell.flange_to_spindle,
+                                        stickout if stickout is not None else 60.0, tool_diameter)
+            return
         pts = cell.kin.link_points(q)
         pts = pts @ cell.robot_base[:3, :3].T + cell.robot_base[:3, 3]
         Tf = cell.robot_base @ cell.kin.fk(q)
@@ -338,8 +362,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if idx < len(rp.points):
                 pt = rp.points[idx]
                 if pt.q is not None:
-                    so = self.job.tools.get(rp.toolpath.tool_number).stickout
-                    self.show_robot_q(pt.q, so)
+                    tool = self.job.tools.get(rp.toolpath.tool_number)
+                    self.show_robot_q(pt.q, tool.stickout, tool.diameter)
                     x, y, z, w, p, r = tf_to_xyzwpr(pt.T_tcp_world)
                     self.pose_label.setText(f"{rp.toolpath.name}  J=[{', '.join(f'{v:.1f}' for v in pt.q)}]  "
                                             f"TCP=({x:.1f}, {y:.1f}, {z:.1f})")
@@ -356,7 +380,8 @@ class MainWindow(QtWidgets.QMainWindow):
                     seq = [p.q for rp in (self.job.robot_paths if self.job else []) for p in rp.points if p.q is not None]
                     self.conn = create_connection({"type": kind, "joint_seq": seq or [np.zeros(6)]})
                 else:
-                    self.conn = create_connection({"type": kind, "host": self.conn_host.text()})
+                    port = int(self.job_dict.get("connection", {}).get("port", 60015))
+                    self.conn = create_connection({"type": kind, "host": self.conn_host.text(), "port": port})
                 self.conn.start()
                 self.timer.start(33)
                 self.conn_btn.setText("연결 해제")

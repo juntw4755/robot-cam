@@ -5,16 +5,162 @@
   "payload_kg": 165,
   "reach_mm": 2655,
   "kinematics": "opw",
-  "_note": "OPW 파라미터 출처: ROS-Industrial opw_kinematics 예제. 실제 기기 사양서/ROBOGUIDE 로 반드시 검증할 것.",
+  "_note": "OPW 파라미터: ROS-Industrial fanuc_r2000ic_support URDF 와 일치 (J2-J3 1075, J3-J4 오프셋 225, 전완 1280, 손목 215). 실제 기기에서 검증할 것.",
   "opw": {
-    "a1": 312.0, "a2": -75.0, "b": 0.0,
-    "c1": 670.0, "c2": 1075.0, "c3": 1280.0, "c4": 215.0,
-    "offsets_deg": [0, 0, -90, 0, 0, 0],
-    "sign_corrections": [1, 1, -1, -1, -1, -1]
+    "a1": 312.0,
+    "a2": -225.0,
+    "b": 0.0,
+    "c1": 670.0,
+    "c2": 1075.0,
+    "c3": 1280.0,
+    "c4": 215.0,
+    "offsets_deg": [
+      0,
+      0,
+      -90,
+      0,
+      0,
+      0
+    ],
+    "sign_corrections": [
+      1,
+      1,
+      -1,
+      -1,
+      -1,
+      -1
+    ]
   },
   "world_offset_z": -670.0,
-  "flange_correction_wpr": [0, 0, 180],
+  "flange_correction_wpr": [
+    0,
+    0,
+    180
+  ],
   "j2_j3_coupling": true,
-  "joint_limits_deg": [[-185, 185], [-60, 76], [-132, 230], [-360, 360], [-125, 125], [-360, 360]],
-  "max_joint_speed_deg_s": [105, 105, 105, 130, 130, 210]
+  "joint_limits_deg": [
+    [
+      -185,
+      185
+    ],
+    [
+      -60,
+      76
+    ],
+    [
+      -132,
+      230
+    ],
+    [
+      -360,
+      360
+    ],
+    [
+      -125,
+      125
+    ],
+    [
+      -360,
+      360
+    ]
+  ],
+  "max_joint_speed_deg_s": [
+    105,
+    105,
+    105,
+    130,
+    130,
+    210
+  ],
+  "visual": {
+    "mesh_dir": "../meshes/fanuc_r2000ic_165f",
+    "unit_scale": 1000.0,
+    "_source": "ROS-Industrial fanuc_r2000ic_support (BSD). FANUC 공식 CAD(STEP/STL)로 교체 가능",
+    "base_origin_mm": [
+      0,
+      0,
+      -670
+    ],
+    "base_mesh": "base_link.stl",
+    "joints": [
+      {
+        "origin_mm": [
+          0,
+          0,
+          670
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "mesh": "link_1.stl"
+      },
+      {
+        "origin_mm": [
+          312,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "mesh": "link_2.stl"
+      },
+      {
+        "origin_mm": [
+          0,
+          0,
+          1075
+        ],
+        "axis": [
+          0,
+          -1,
+          0
+        ],
+        "mesh": "link_3.stl"
+      },
+      {
+        "origin_mm": [
+          0,
+          0,
+          225
+        ],
+        "axis": [
+          -1,
+          0,
+          0
+        ],
+        "mesh": "link_4.stl"
+      },
+      {
+        "origin_mm": [
+          1280,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          -1,
+          0
+        ],
+        "mesh": "link_5.stl"
+      },
+      {
+        "origin_mm": [
+          215,
+          0,
+          0
+        ],
+        "axis": [
+          -1,
+          0,
+          0
+        ],
+        "mesh": "link_6.stl"
+      }
+    ]
+  }
 }

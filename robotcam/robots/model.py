@@ -41,6 +41,7 @@ class RobotModel:
     payload_kg: float = 0.0
     reach_mm: float = 0.0
     max_joint_speed_deg_s: list[float] = field(default_factory=lambda: [100.0] * 6)
+    source_path: str | None = None          # 정의 JSON 경로 (3D 형상 등 부가 정보 위치)
 
     @classmethod
     def from_dict(cls, d: dict) -> "RobotModel":
@@ -78,4 +79,6 @@ def load_robot(robot_id_or_path: str) -> RobotModel:
         if robot_id_or_path not in robots:
             raise KeyError(f"알 수 없는 로봇: {robot_id_or_path}. 사용 가능: {list(robots)}")
         p = robots[robot_id_or_path]
-    return RobotModel.from_dict(json.loads(p.read_text(encoding="utf-8")))
+    model = RobotModel.from_dict(json.loads(p.read_text(encoding="utf-8")))
+    model.source_path = str(p.resolve())
+    return model
