@@ -29,3 +29,17 @@ def test_part_scale_and_auto_center():
     bmin, bmax = job.mesh.bounds()
     assert list(bmax - bmin) == pytest.approx([100, 50, 200])
     assert list(bmin) == pytest.approx([-50, -25, 0])
+
+
+def test_auto_avoid_removes_cutting_flips_and_verify_runs():
+    pytest.importorskip("OCP")
+    job = Job.load(EX / "dome_job.json")
+    job.zmap_resolution = 1.0
+    job.operations[2]["scallop"] = None
+    job.operations[2]["stepover"] = 3.0
+    job.load_part()
+    job.generate_toolpaths()
+    job.solve_robot(auto_avoid=True)
+    assert all(not rp.unreachable and not rp.discontinuities() for rp in job.robot_paths)
+    reports = job.verify(stock_res=2.0)
+    assert len(reports) == 3 and not any(r.collisions for r in reports)

@@ -137,7 +137,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # --- 툴바
         tb = self.addToolBar("main")
         for text, fn in (("작업 열기", self.on_open_job), ("작업 저장", self.on_save_job), ("설정", self.on_settings),
-                         ("경로 생성", self.on_generate), ("LS 내보내기", self.on_export)):
+                         ("경로 생성", self.on_generate), ("충돌·특이점 검사", self.on_verify),
+                         ("LS 내보내기", self.on_export)):
             act = tb.addAction(text)
             act.triggered.connect(fn)
 
@@ -287,9 +288,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.print(f"  {tp.name}: {len(tp.moves)}점, 예상 {tp.estimated_time_min():.1f}분")
                 for w in tp.warnings:
                     self.print(f"    경고: {w}")
-            self.print("로봇 관절각 계산 중…")
+            self.print("로봇 관절각 계산 중 (특이점 자동 회피)…")
             QtWidgets.QApplication.processEvents()
-            self.job.solve_robot()
+
+            def log(s):
+                self.print(s)
+                QtWidgets.QApplication.processEvents()
+
+            self.job.solve_robot(auto_avoid=True, log=log)
             for rp in self.job.robot_paths:
                 if rp.unreachable:
                     self.print(f"  경고: {rp.toolpath.name} 도달 불가 {len(rp.unreachable)}점")
@@ -300,6 +306,23 @@ class MainWindow(QtWidgets.QMainWindow):
             self.slider.setRange(0, max(n - 1, 0))
             self.refresh_scene()
             self.on_scrub(0)
+        except Exception as e:  # noqa: BLE001
+            self.print(f"오류: {e}")
+
+    def on_verify(self):
+        if not self.job or not self.job.robot_paths:
+            self.print("먼저 경로를 생성하세요")
+            return
+        self.print("충돌·특이점 검사 중 (툴홀더·스핀들·로봇 vs 깎이는 소재·포지셔너 테이블)…")
+        QtWidgets.QApplication.processEvents()
+        try:
+            def log(s):
+                self.print(s)
+                QtWidgets.QApplication.processEvents()
+
+            reps = self.job.verify(1.0, log=log)
+            bad = [r.name for r in reps if r.collisions]
+            self.print("검사 결과: " + ("충돌 있음 -> " + ", ".join(bad) if bad else "충돌 없음"))
         except Exception as e:  # noqa: BLE001
             self.print(f"오류: {e}")
 

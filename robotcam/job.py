@@ -198,6 +198,10 @@ class Job:
                 to_m = Mi @ inv_tf(W)
                 T = self.cell.positioner.table(theta)
                 keepout = [(to_m[:3, :3] @ T[:3, 3] + to_m[:3, 3], to_m[:3, :3] @ T[:3, 2])]
+                base = float(self.stock_cfg.get("margin_bottom", 0.0)) if self.auto_center else 0.0
+                if base > 0:  # 고정용 받침 윗면 보호 (공구 끝이 받침 윗면 아래로 내려가지 않음)
+                    pb = T[:3, 3] + T[:3, 2] * base
+                    keepout.append((to_m[:3, :3] @ pb + to_m[:3, 3], to_m[:3, :3] @ T[:3, 2], True))
                 floor = None
                 if approach == "side":
                     floor = float((to_m[:3, :3] @ self.cell.positioner.base[:3, 3] + to_m[:3, 3])[2])
@@ -235,16 +239,107 @@ class Job:
                 progress(i + 1, len(self.operations), tp.name)
         return self.toolpaths
 
-    def solve_robot(self) -> list[RobotPath]:
+    def solve_robot(self, auto_avoid: bool = False, deltas=(0, 15, -15, 30, -30, 45, -45, 60, -60),
+                    log=None) -> list[RobotPath]:
+        """공구경로 -> 로봇 관절각.
+
+        auto_avoid=True: 공정마다 포지셔너 각도를 base+delta 로 바꿔 보며 (공구경로는 공작물 기준이라 그대로)
+        도달 불가 > 절삭 중 자세 급변 > 손목 특이점 근접 순으로 가장 좋은 각도를 고른다.
+        6축 로봇 + 공구축 수직 조건에서는 공구축 둘레 회전만으로는 손목 특이점(J5≈0)을 피할 수 없으므로,
+        포지셔너 회전으로 로봇이 공구를 잡는 방향 자체를 바꾸는 방식이다.
+        """
+        from robotcam.sim.collision import CheckSettings, kinematic_report
+
+        cs = CheckSettings()
         self.robot_paths = []
         q_prev = None
-        for tp in self.toolpaths:
+        lo, hi = self.cell.positioner.limits_deg
+        for tp in list(self.toolpaths):
+            tp_orig = tp
             solver = PathSolver(self.cell, self.tools.get(tp.tool_number).stickout)
-            rp = solver.solve(tp, q_prev)
+            base = tp.positioner_deg
+            best = None
+            for d in (deltas if auto_avoid else (0,)):
+                ang = base + d
+                if not lo <= ang <= hi:
+                    continue
+                tp.positioner_deg = ang
+                rp = solver.solve(tp, q_prev)
+                rep = kinematic_report(self.cell, rp, cs)
+                score = (rep.unreachable * 1000 + rep.discontinuities * 20 + rep.near_wrist * 0.05
+                         + rep.near_limit * 0.05 + abs(d) * 0.01)
+                if log:
+                    log(f"  {tp.name}: 포지셔너 {ang:g}° -> 도달불가 {rep.unreachable}, 자세급변 {rep.discontinuities}, "
+                        f"손목근접 {rep.near_wrist}")
+                if best is None or score < best[0]:
+                    best = (score, ang, rp)
+                if rep.unreachable == 0 and rep.discontinuities == 0 and rep.near_wrist == 0:
+                    break
+            _, ang, rp = best
+            tp.positioner_deg = ang
+            if auto_avoid:
+                rp = self._avoid_singular(tp, rp, solver, q_prev, cs, log)
+                tp = rp.toolpath
+                self.toolpaths[self.toolpaths.index(tp_orig)] = tp
+            for pnt in rp.points:
+                pnt.positioner_deg = ang
             ok = [p.q for p in rp.points if p.q is not None]
             q_prev = ok[-1] if ok else q_prev
             self.robot_paths.append(rp)
         return self.robot_paths
+
+    def _avoid_singular(self, tp, rp, solver, q_prev, cs, log=None):
+        """포지셔너로 못 피한 특이점: 볼엔드밀 미소 기울임 -> 남은 자세 급변은 공중 자세 전환."""
+        from robotcam.cell.avoid import ball_tilt, split_at_flips
+        from robotcam.sim.collision import kinematic_report
+
+        def score(r):
+            k = kinematic_report(self.cell, r, cs)
+            return k.unreachable * 1000 + k.discontinuities * 20 + k.near_wrist * 0.05, k
+
+        tool = self.tools.get(tp.tool_number)
+        cands = [(tp, rp)]
+        k0 = kinematic_report(self.cell, rp, cs)
+        if not k0.discontinuities and not k0.near_wrist:
+            return rp
+        if tool.type == "ball" and k0.near_wrist:
+            res = ball_tilt(tp, rp, solver, tool.radius, wrist_deg=cs.wrist_deg, q_start=q_prev)
+            if res is not None:
+                cands.append(res)
+        best = None
+        for i, (t, r) in enumerate(cands):
+            s, k = score(r)
+            if k.discontinuities:
+                res = split_at_flips(t, r, solver, self.safe_clearance, q_start=q_prev)
+                if res is not None:
+                    s2, k2 = score(res[1])
+                    if s2 < s and k2.unreachable <= k.unreachable:
+                        t, r, s, k = res[0], res[1], s2, k2
+            if log:
+                log(f"  {tp.name}: {'볼엔드밀 기울임' if i else '기울임 없음'} + 공중 자세 전환 -> "
+                    f"자세급변 {k.discontinuities}, 손목근접 {k.near_wrist} (최소 |J5| {k.min_abs_j5:.1f}°)")
+            if best is None or s < best[0]:
+                best = (s, r)
+        rp = best[1]
+        return rp
+
+    def verify(self, stock_res: float = 1.0, cs=None, log=None):
+        """충돌(툴홀더·스핀들·로봇 vs 깎이는 소재·포지셔너 테이블) + 관절 한계 + 특이점 검사. 공정 순서대로 소재를 깎아 나간다."""
+        from robotcam.sim.collision import CheckSettings, CollisionChecker
+        from robotcam.sim.stock import StockSim
+
+        cs = cs or CheckSettings()
+        sim = StockSim(self.stock, stock_res)
+        chk = CollisionChecker(self.cell, cs)
+        reports = []
+        for rp in self.robot_paths:
+            rep = chk.check(rp, self.tools.get(rp.toolpath.tool_number), sim)
+            reports.append(rep)
+            if log:
+                for line in rep.lines():
+                    log(line)
+        self.stock_sim = sim
+        return reports
 
     def export(self, out_dir: str | Path) -> list[Path]:
         return post_job(self.cell, self.robot_paths, out_dir, self.post)

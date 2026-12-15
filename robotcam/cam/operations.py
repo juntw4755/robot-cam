@@ -74,10 +74,14 @@ class MachiningLimits:
     def ok_mask(self, P: np.ndarray, tool: Tool) -> np.ndarray:
         """공구 끝 위치 P (N,3), 공구축 +Z 에서 테이블 등 금지 평면과의 간섭이 없으면 True."""
         ok = np.ones(len(P), dtype=bool)
-        for p0, n in self.keepout:
-            n = np.asarray(n, float)
+        for kp in self.keepout:
+            p0, n = kp[0], np.asarray(kp[1], float)
+            tip_only = len(kp) > 2 and kp[2]
             d = (P - p0) @ n
-            need = tool.radius * np.sqrt(max(1.0 - n[2] ** 2, 0.0)) - min(0.0, n[2] * tool.stickout) + self.clearance
+            if tip_only:  # 받침 보호면: 공구 끝만 검사 (공구 옆면은 받침을 조금 스쳐도 됨)
+                need = self.clearance
+            else:
+                need = tool.radius * np.sqrt(max(1.0 - n[2] ** 2, 0.0)) - min(0.0, n[2] * tool.stickout) + self.clearance
             ok &= d >= need
         return ok
 
