@@ -52,6 +52,8 @@ class FinishParams:
     lead_deg: float = 0.0           # 0 = 공구축이 가공면 법선과 정확히 일치
     max_tilt_deg: float = 75.0      # 이보다 기울어진 면은 이 방향에서 가공하지 않음
     gouge_tol: float = 0.03
+    ref_tool: int | None = None     # 잔삭: 이 공구(이전 정삭 공구)가 못 깎은 곳만 가공
+    rest_margin: float = 1.0        # 잔삭 영역을 앞뒤로 넓히는 거리 (mm, 이어지는 면 처리)
 
 
 @dataclass
@@ -290,7 +292,8 @@ def _gouge_mask(zmap: ZMap, tips: np.ndarray, axes: np.ndarray, tool: Tool, tol:
 
 
 def finishing_5axis(zmap: ZMap, stock: Stock, tool: Tool, prm: FinishParams, safe_z: float,
-                    limits: MachiningLimits | None = None, other_dirs: list | None = None) -> Toolpath:
+                    limits: MachiningLimits | None = None, other_dirs: list | None = None,
+                    rest_ref: Tool | None = None) -> Toolpath:
     """5축 정삭: 공구축을 항상 가공면 법선과 일치시킨다 (lead_deg=0).
 
     공구 끝점 = 접촉점 + allowance*법선. 볼/플랫 모두 공구축이 법선이면 끝점이 곧 접촉점이다.
@@ -299,7 +302,7 @@ def finishing_5axis(zmap: ZMap, stock: Stock, tool: Tool, prm: FinishParams, saf
         stepover = 2.0 * np.sqrt(max(2 * tool.radius * prm.scallop - prm.scallop ** 2, 1e-9))
     else:
         stepover = prm.stepover or tool.stepover
-    tp = Toolpath(f"FINISH5X T{tool.number}", tool.number, tool.spindle_rpm)
+    tp = Toolpath(f"{'REST5X' if rest_ref is not None else 'FINISH5X'} T{tool.number}", tool.number, tool.spindle_rpm)
     rows = _rows_for(zmap, stock.ymin, stock.ymax, stepover)
     xs = zmap.xs()
     cos_max = np.cos(np.radians(prm.max_tilt_deg))
@@ -308,6 +311,8 @@ def finishing_5axis(zmap: ZMap, stock: Stock, tool: Tool, prm: FinishParams, saf
     n_gouge = 0
     n_under = 0
     body = BodyChecker(zmap, tool)
+    body_ref = BodyChecker(zmap, rest_ref) if rest_ref is not None else None
+    n_rest = 0
     prev_end = None
     for k, j in enumerate(rows):
         y = zmap.ys()[j]
@@ -336,7 +341,19 @@ def finishing_5axis(zmap: ZMap, stock: Stock, tool: Tool, prm: FinishParams, saf
             fdir = np.array([1.0 if k % 2 == 0 else -1.0, 0.0, 0.0])
             A = np.array([_tilt(n, fdir, prm.lead_deg) for n in N])
             T = S + prm.allowance * N
-            g = _gouge_mask(zmap, T, A, tool, prm.gouge_tol, body)
+            if rest_ref is not None:
+                # 잔삭: 이전 공구로는 간섭 때문에 못 깎은 점 (+ 앞뒤 여유) 만 남긴다
+                need = _gouge_mask(zmap, T, A, rest_ref, prm.gouge_tol, body_ref)
+                m = int(np.ceil(prm.rest_margin / zmap.res))
+                if m > 0 and need.any():
+                    pad = np.concatenate([np.zeros(m, int), need.astype(int), np.zeros(m, int)])
+                    need = np.convolve(pad, np.ones(2 * m + 1, dtype=int), mode="valid") > 0
+                n_rest += int(need.sum())
+                if not need.any():
+                    continue
+            else:
+                need = np.ones(len(T), dtype=bool)
+            g = _gouge_mask(zmap, T, A, tool, prm.gouge_tol, body) | ~need
             n_gouge += int(g.sum())
             for c, d in _runs(~g):
                 P, Ax = T[c:d + 1], A[c:d + 1]
@@ -357,10 +374,13 @@ def finishing_5axis(zmap: ZMap, stock: Stock, tool: Tool, prm: FinishParams, saf
                 prev_end = (lift, Ax[-1])
     if prev_end is not None:
         tp.add(MoveType.RETRACT, [prev_end[0][0], prev_end[0][1], safe_z], prev_end[1], tool.plunge_mm_min)
+    if rest_ref is not None:
+        tp.warnings.append(f"잔삭 대상(T{rest_ref.number} 로 못 깎은 곳) {n_rest}개 점.")
     if n_under:
         tp.warnings.append(f"아래를 향한 면(언더컷) {n_under}개 격자점은 로봇 자세상 가공하지 않음.")
     if n_gouge:
-        tp.warnings.append(f"공구·홀더 간섭 가능성으로 {n_gouge}개 점을 건너뜀. 더 작은/긴 공구 또는 다른 방향 공정으로 보완 필요.")
+        if rest_ref is None:
+            tp.warnings.append(f"공구·홀더 간섭 가능성으로 {n_gouge}개 점을 건너뜀. 더 작은/긴 공구 또는 다른 방향 공정으로 보완 필요.")
     nsteep = int((zmap.has_part & (zmap.normals[..., 2] < cos_max)).sum())
     if nsteep:
         tp.warnings.append(f"경사 {prm.max_tilt_deg:.0f}° 초과 면 {nsteep}개 격자점은 이 방향에서 정삭하지 않음 (포지셔너 회전 공정 필요).")

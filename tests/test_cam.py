@@ -101,3 +101,20 @@ def test_finish_axis_is_surface_normal():
         assert np.dot(radial, m.axis) > 0.999       # 공구축 = 구면 법선
         assert np.linalg.norm(m.pos) == pytest.approx(R, abs=0.1)  # 공구 끝이 표면 위
         assert np.degrees(np.arccos(m.axis[2])) <= 60 + 1e-6
+
+
+def test_rest_finishing_only_where_big_tool_cannot_reach():
+    # 바닥 위에 좁은 홈(폭 3mm)이 있는 블록: D4 볼은 홈 바닥에 못 들어가고 D2 볼은 들어간다
+    a = box_mesh(-20, -10, 0, -1.5, 10, 10)
+    b = box_mesh(1.5, -10, 0, 20, 10, 10)
+    c = box_mesh(-1.5, -10, 0, 1.5, 10, 7)
+    zm = ZMap.from_mesh(Mesh.merge([a, b, c]), 0.1, (-25, -15), (25, 15), floor=0.0)
+    stock = Stock(-20, -10, 0, 20, 10, 12)
+    big = Tool(3, "R2", "ball", 4, flute_length=12, stickout=40, holder_diameter=20)
+    small = Tool(4, "R1", "ball", 2, flute_length=6, stickout=25, holder_diameter=20)
+    rest = finishing_5axis(zm, stock, small, FinishParams(4, stepover=1.0, ref_tool=3, rest_margin=0.5), 40,
+                           rest_ref=big)
+    P = np.array([m.pos for m in rest.moves if m.type == MoveType.CUT])
+    assert len(P) > 0
+    assert np.all(np.abs(P[:, 0]) < 3.5)         # 홈 근처만 잔삭
+    assert P[:, 2].min() == pytest.approx(7.0)    # 홈 바닥까지 내려감

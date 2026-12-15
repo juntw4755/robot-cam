@@ -27,6 +27,7 @@ OP_TYPES = {
     "roughing": (RoughingParams, roughing),
     "semi_finishing": (SemiFinishParams, semi_finishing),
     "finishing_5axis": (FinishParams, finishing_5axis),
+    "rest_finishing_5axis": (FinishParams, finishing_5axis),  # 잔삭: ref_tool 이 못 깎은 곳만
 }
 
 
@@ -216,11 +217,12 @@ class Job:
                 # 다른 정삭 공정들의 공구축 방향 (M 좌표) -> 면마다 가장 잘 맞는 방향 하나에서만 정삭
                 others = []
                 for o in self.operations:
-                    if o is op or o["type"] != "finishing_5axis":
+                    if o is op or o["type"] != kind:
                         continue
                     Mo = self.setup_frame(float(o.get("positioner_deg", 0.0)), o.get("approach", "top"))
                     others.append(M[:3, :3].T @ Mo[:3, 2])
-                tp = fn(zmap, stock_m, tool, prm, safe_z, limits, others)
+                rest_ref = self.tools.get(prm.ref_tool) if prm.ref_tool is not None else None
+                tp = fn(zmap, stock_m, tool, prm, safe_z, limits, others, rest_ref)
             self._add_retreat(tp, key, stock_m, safe_z, to_m_cache[key], corners)
             for mv in tp.moves:  # M -> WORKPIECE
                 mv.pos = M[:3, :3] @ mv.pos + M[:3, 3]

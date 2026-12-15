@@ -29,7 +29,8 @@ TOOL_COLS = [("number", "번호", int), ("name", "이름", str), ("type", "형�
              ("plunge_mm_min", "진입이송", float), ("stepdown", "절입(ap)", float), ("stepover", "스텝오버(ae)", float)]
 OP_COLS = [("type", "공정", str), ("tool", "공구번호", int), ("allowance", "남길여유", float),
            ("positioner_deg", "포지셔너각", float)]
-OP_LABEL = {"roughing": "황삭", "semi_finishing": "중삭", "finishing_5axis": "정삭(5축 법선)"}
+OP_LABEL = {"roughing": "황삭", "semi_finishing": "중삭", "finishing_5axis": "정삭(5축 법선)",
+            "rest_finishing_5axis": "잔삭(5축 법선)"}
 
 DEFAULT_JOB = Path(__file__).resolve().parents[2] / "examples" / "dome_job.json"
 
