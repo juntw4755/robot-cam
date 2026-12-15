@@ -84,6 +84,19 @@ class PathSolver:
         Tf = self.cell.tcp_to_flange_world(T_tcp, self.stickout)
         return self.cell.kin.ik(Tf, q_ref)
 
+    def _wraps(self, q):
+        """J4/J6 는 ±360° 가 같은 자세: 한계 안의 다른 표현도 후보로 (한계에서 먼 쪽을 고를 수 있게)."""
+        lim = self.cell.kin.limits
+        out = [q]
+        for j in (3, 5):
+            for qq in list(out):
+                for d in (-360.0, 360.0):
+                    v = qq.copy()
+                    v[j] += d
+                    if lim[j, 0] <= v[j] <= lim[j, 1]:
+                        out.append(v)
+        return out
+
     def _cost(self, q, q_ref, conf_ref=None):
         c = float(np.sum(self.weights * np.abs(q - q_ref)))
         c += 5.0 / (abs(np.sin(np.radians(q[4]))) + 0.05)  # 손목 특이점 회피 (약하게)
@@ -94,6 +107,9 @@ class PathSolver:
             c += 5000.0  # 로봇이 뒤로 젖혀 머리 위로 넘어가는 자세는 피한다
         if conf[2] == "D":
             c += 2000.0  # 팔꿈치 아래 자세도 피한다
+        lim = self.cell.kin.limits
+        room = np.minimum(q - lim[:, 0], lim[:, 1] - q)
+        c += float(np.sum(np.clip(15.0 - room, 0, None))) * 50.0  # 관절 한계 15° 안쪽은 피한다
         return c
 
     def solve(self, tp: Toolpath, q_start=None) -> RobotPath:
@@ -106,7 +122,9 @@ class PathSolver:
             if q_prev is not None:
                 T = self.tcp_world(mv.pos, mv.axis, tp.positioner_deg, spin_prev)
                 sols = self._solve(T, q_prev)
-                if sols and np.max(np.abs(sols[0] - q_prev)) <= self.max_jump:
+                lim = self.cell.kin.limits
+                if (sols and np.max(np.abs(sols[0] - q_prev)) <= self.max_jump
+                        and np.all(np.minimum(sols[0] - lim[:, 0], lim[:, 1] - sols[0]) > 10.0)):
                     best = (sols[0], T, spin_prev)
             if best is None:
                 ref = q_prev if q_prev is not None else self.q_home
@@ -115,7 +133,8 @@ class PathSolver:
                 for s in spins_all:
                     T = self.tcp_world(mv.pos, mv.axis, tp.positioner_deg, s)
                     for q in self._solve(T, ref):
-                        cands.append((self._cost(q, ref, conf_ref), q, T, s))
+                        for qv in self._wraps(q):
+                            cands.append((self._cost(qv, ref, conf_ref), qv, T, s))
                 if cands:
                     _, q, T, s = min(cands, key=lambda c: c[0])
                     best = (q, T, s)

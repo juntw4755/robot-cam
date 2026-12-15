@@ -46,6 +46,7 @@ class CheckSettings:
     elbow_deg: float = 10.0          # 팔꿈치가 펴짐/접힘 근접
     shoulder_mm: float = 150.0       # 손목 중심이 J1 축에 이 거리 안
     limit_margin_deg: float = 5.0    # 관절 한계까지 여유
+    riser_radius: float = 25.0       # 받침대(라이저) 반경. 높이 = 셀의 workpiece_on_table Z
 
 
 @dataclass
@@ -148,6 +149,9 @@ class CollisionChecker:
         Tt = self.cell.positioner.table(rp.toolpath.positioner_deg)
         Tti = inv_tf(Tt)
 
+        riser_h = float(self.cell.workpiece_on_table[2, 3])
+        riser_xy = self.cell.workpiece_on_table[:2, 3]
+
         def check_move(i: int) -> None:
             if i % cs.every:
                 return
@@ -174,6 +178,10 @@ class CollisionChecker:
                     if np.any((Pt[:, 2] < -cs.table_tol) & (Pt[:, 2] > -60.0)
                               & (np.hypot(Pt[:, 0], Pt[:, 1]) < cs.table_radius)):
                         hit = f"{name}-포지셔너 테이블"
+                if hit is None and riser_h > cs.table_tol:
+                    if np.any((Pt[:, 2] > 0) & (Pt[:, 2] < riser_h - cs.table_tol)
+                              & (np.hypot(Pt[:, 0] - riser_xy[0], Pt[:, 1] - riser_xy[1]) < cs.riser_radius)):
+                        hit = f"{name}-받침대"
                 if hit:
                     rep.collisions[hit] += 1
                     rep.first_collision.setdefault(hit, i)

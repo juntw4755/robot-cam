@@ -161,12 +161,13 @@ class Job:
         """소재 면에서 최대 가공 깊이 기본값.
 
         황삭: 공구 돌출길이 - 10 mm (홀더가 소재에 닿지 않도록).
-        중삭: 황삭이 파낸 깊이까지 (그보다 깊은 곳은 소재가 남아 있음). 정삭은 간섭 검사로 대신한다.
+        중삭: 황삭이 파낸 깊이까지 (그보다 깊은 곳은 소재가 남아 있음). 단 자기 공구의 돌출길이 - 10 mm 를
+              넘지 않는다 (짧은 공구로 깊이 들어가면 홀더가 형상에 닿음). 정삭은 간섭 검사로 대신한다.
         """
         rough = [self.tools.get(o["tool"]).stickout - 10.0 for o in self.operations if o["type"] == "roughing"]
         if kind == "roughing" or not rough:
             return tool.stickout - 10.0
-        return max(rough)
+        return min(max(rough), tool.stickout - 10.0)
 
     def generate_toolpaths(self, progress=None) -> list[Toolpath]:
         if self.mesh is None:
@@ -248,9 +249,13 @@ class Job:
         6축 로봇 + 공구축 수직 조건에서는 공구축 둘레 회전만으로는 손목 특이점(J5≈0)을 피할 수 없으므로,
         포지셔너 회전으로 로봇이 공구를 잡는 방향 자체를 바꾸는 방식이다.
         """
-        from robotcam.sim.collision import CheckSettings, kinematic_report
+        from dataclasses import replace as _replace
+
+        from robotcam.sim.collision import CheckSettings, CollisionChecker, kinematic_report
 
         cs = CheckSettings()
+        # 포지셔너 각도 탐색 때는 테이블·받침대 충돌도 본다 (소재 충돌은 verify 에서). 5점마다 검사해 빠르게.
+        table_chk = CollisionChecker(self.cell, _replace(cs, every=5)) if auto_avoid else None
         self.robot_paths = []
         q_prev = None
         lo, hi = self.cell.positioner.limits_deg
@@ -266,14 +271,17 @@ class Job:
                 tp.positioner_deg = ang
                 rp = solver.solve(tp, q_prev)
                 rep = kinematic_report(self.cell, rp, cs)
-                score = (rep.unreachable * 1000 + rep.discontinuities * 20 + rep.near_wrist * 0.05
+                hits = 0
+                if table_chk is not None and not rep.unreachable:
+                    hits = sum(table_chk.check(rp, self.tools.get(tp.tool_number), None, rep).collisions.values())
+                score = (rep.unreachable * 1000 + hits * 500 + rep.discontinuities * 20 + rep.near_wrist * 0.05
                          + rep.near_limit * 0.05 + abs(d) * 0.01)
                 if log:
-                    log(f"  {tp.name}: 포지셔너 {ang:g}° -> 도달불가 {rep.unreachable}, 자세급변 {rep.discontinuities}, "
-                        f"손목근접 {rep.near_wrist}")
+                    log(f"  {tp.name}: 포지셔너 {ang:g}° -> 도달불가 {rep.unreachable}, 테이블충돌 {hits}, "
+                        f"자세급변 {rep.discontinuities}, 손목근접 {rep.near_wrist}")
                 if best is None or score < best[0]:
                     best = (score, ang, rp)
-                if rep.unreachable == 0 and rep.discontinuities == 0 and rep.near_wrist == 0:
+                if rep.unreachable == 0 and hits == 0 and rep.discontinuities == 0 and rep.near_wrist == 0:
                     break
             _, ang, rp = best
             tp.positioner_deg = ang
