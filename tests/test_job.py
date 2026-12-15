@@ -19,3 +19,13 @@ def test_example_step_job_end_to_end(tmp_path):
     assert len(job.toolpaths) == 3
     assert all(not rp.unreachable for rp in job.robot_paths)
     assert (tmp_path / "RCMAIN.LS").exists() and len(files) >= 4
+
+
+def test_part_scale_and_auto_center():
+    from robotcam.core.mesh import box_mesh
+
+    job = Job.from_dict({"part_scale": 0.5, "auto_center": True, "part_placement": {"x": 100}})
+    job.load_part(box_mesh(0, 0, 10, 200, 100, 410))
+    bmin, bmax = job.mesh.bounds()
+    assert list(bmax - bmin) == pytest.approx([100, 50, 200])
+    assert list(bmin) == pytest.approx([-50, -25, 0])

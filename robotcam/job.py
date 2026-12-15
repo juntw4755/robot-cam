@@ -42,6 +42,8 @@ class Job:
     zmap_resolution: float = 0.5
     safe_clearance: float = 20.0
     tessellation_mm: float = 0.02
+    part_scale: float = 1.0       # 형상 크기 배율 (0.5 = 절반)
+    auto_center: bool = False     # True: 형상을 테이블 중심/윗면에 자동 배치
     mesh: Mesh | None = None
     stock: Stock | None = None
     toolpaths: list[Toolpath] = field(default_factory=list)
@@ -62,6 +64,8 @@ class Job:
             zmap_resolution=float(d.get("zmap_resolution", 0.5)),
             safe_clearance=float(d.get("safe_clearance", 20.0)),
             tessellation_mm=float(d.get("tessellation_mm", 0.02)),
+            part_scale=float(d.get("part_scale", 1.0)),
+            auto_center=bool(d.get("auto_center", False)),
         )
 
     @classmethod
@@ -72,13 +76,24 @@ class Job:
     # ---- 단계별 실행 -------------------------------------------------------
     def load_part(self, mesh: Mesh | None = None) -> Mesh:
         m = mesh if mesh is not None else load_shape(self.part_path, self.tessellation_mm, 0.1)
+        if self.part_scale != 1.0:
+            m = Mesh(m.vertices * self.part_scale, m.faces)  # 원점 기준 균일 축소/확대
         self.mesh = m.transformed(self.part_placement)
+        if self.auto_center:
+            # 형상 바닥 중심을 공작물 원점(테이블 중심)에 맞춘다
+            bmin, bmax = self.mesh.bounds()
+            base = float(self.stock_cfg.get("margin_bottom", 0.0))  # 소재 바닥 ~ 형상 바닥 (고정용 여유)
+            off = -np.array([(bmin[0] + bmax[0]) / 2, (bmin[1] + bmax[1]) / 2, bmin[2] - base])
+            self.mesh = Mesh(self.mesh.vertices + off, self.mesh.faces)
         bmin, bmax = self.mesh.bounds()
         s = self.stock_cfg
         if "box" in s:
             self.stock = Stock(*s["box"])
         else:
             self.stock = Stock.around(bmin, bmax, s.get("margin_xy", 5.0), s.get("margin_top", 5.0))
+            self.stock.zmin -= float(s.get("margin_bottom", 0.0)) if not self.auto_center else 0.0
+            if self.auto_center:
+                self.stock.zmin = 0.0
         return self.mesh
 
     def build_zmap(self) -> ZMap:
