@@ -45,6 +45,7 @@ class Job:
     tessellation_mm: float = 0.02
     part_scale: float = 1.0       # 형상 크기 배율 (0.5 = 절반)
     auto_center: bool = False     # True: 형상을 테이블 중심/윗면에 자동 배치
+    check: dict = field(default_factory=dict)  # 충돌 검사 설정 (sim.collision.CheckSettings 필드)
     mesh: Mesh | None = None
     stock: Stock | None = None
     toolpaths: list[Toolpath] = field(default_factory=list)
@@ -67,6 +68,7 @@ class Job:
             tessellation_mm=float(d.get("tessellation_mm", 0.02)),
             part_scale=float(d.get("part_scale", 1.0)),
             auto_center=bool(d.get("auto_center", False)),
+            check=dict(d.get("check", {})),
         )
 
     @classmethod
@@ -253,7 +255,7 @@ class Job:
 
         from robotcam.sim.collision import CheckSettings, CollisionChecker, kinematic_report
 
-        cs = CheckSettings()
+        cs = CheckSettings(**self.check)
         # 포지셔너 각도 탐색 때는 테이블·받침대 충돌도 본다 (소재 충돌은 verify 에서). 5점마다 검사해 빠르게.
         table_chk = CollisionChecker(self.cell, _replace(cs, every=5)) if auto_avoid else None
         self.robot_paths = []
@@ -336,7 +338,7 @@ class Job:
         from robotcam.sim.collision import CheckSettings, CollisionChecker
         from robotcam.sim.stock import StockSim
 
-        cs = cs or CheckSettings()
+        cs = cs or CheckSettings(**self.check)
         sim = StockSim(self.stock, stock_res)
         chk = CollisionChecker(self.cell, cs)
         reports = []

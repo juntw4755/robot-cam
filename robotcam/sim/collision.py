@@ -38,6 +38,8 @@ def _cylinder_points(r: float, h0: float, h1: float, n_ring: int = 24, step: flo
 @dataclass
 class CheckSettings:
     spindle_diameter: float = 100.0
+    spindle_length: float | None = None  # 홀더 위 스핀들 몸체 길이. None = 플랜지까지 거리로 추정 (동축 장착)
+    table_half_size: float | None = None  # 정사각 테이블 판의 반폭. 주면 원판 대신 사각 판으로 검사
     stock_tol: float = 0.5           # 소재 안으로 이만큼 들어가면 충돌
     table_radius: float = 250.0      # 포지셔너 테이블 원판 반경
     table_tol: float = 1.0
@@ -134,7 +136,10 @@ class CollisionChecker:
         """
         h_holder0 = tool.stickout
         h_holder1 = tool.stickout + tool.holder_length
-        flange = tool.stickout + float(np.linalg.norm(self.cell.flange_to_spindle[:3, 3]))
+        if self.cs.spindle_length is not None:
+            flange = h_holder1 + self.cs.spindle_length
+        else:
+            flange = tool.stickout + float(np.linalg.norm(self.cell.flange_to_spindle[:3, 3]))
         holder = _cylinder_points(tool.holder_diameter / 2, h_holder0, h_holder1, step=4.0)
         spindle = _cylinder_points(self.cs.spindle_diameter / 2, h_holder1, max(flange, h_holder1 + 1), step=8.0)
         flip = np.array([1.0, 1.0, -1.0])
@@ -175,8 +180,11 @@ class CollisionChecker:
                         hit = f"{name}-소재"
                 if hit is None:
                     Pt = Pw @ Tti[:3, :3].T + Tti[:3, 3]
-                    if np.any((Pt[:, 2] < -cs.table_tol) & (Pt[:, 2] > -60.0)
-                              & (np.hypot(Pt[:, 0], Pt[:, 1]) < cs.table_radius)):
+                    if cs.table_half_size is not None:
+                        inside = (np.abs(Pt[:, 0]) < cs.table_half_size) & (np.abs(Pt[:, 1]) < cs.table_half_size)
+                    else:
+                        inside = np.hypot(Pt[:, 0], Pt[:, 1]) < cs.table_radius
+                    if np.any((Pt[:, 2] < -cs.table_tol) & (Pt[:, 2] > -60.0) & inside):
                         hit = f"{name}-포지셔너 테이블"
                 if hit is None and riser_h > cs.table_tol:
                     if np.any((Pt[:, 2] > 0) & (Pt[:, 2] < riser_h - cs.table_tol)
