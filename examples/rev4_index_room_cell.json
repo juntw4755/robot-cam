@@ -1,0 +1,46 @@
+{
+ "_comment": "REV4 목재가공 INDEX ROOM 초기 설계안(iCAD 3D)에서 읽은 셀 배치. 로봇 WORLD 기준 mm. 받침대(workpiece_on_table z)는 작업마다 지정.",
+ "cell": {
+  "robot": "fanuc_r2000ic_165f",
+  "positioner": {
+   "base": {
+    "x": 2100,
+    "y": 0,
+    "z": -69
+   },
+   "group": 2
+  },
+  "flange_to_spindle": {
+   "x": -219,
+   "z": 143,
+   "p": -90
+  },
+  "workpiece_on_table": {},
+  "uframe": {},
+  "uframe_num": 1,
+  "utool_num": 1
+ },
+ "check": {
+  "spindle_diameter": 110,
+  "spindle_length": 430,
+  "table_half_size": 650
+ },
+ "tool_holder": {
+  "diameter": 46,
+  "length_below_spindle_nose": 50
+ },
+ "tool_rack": {
+  "pockets": 5,
+  "pitch_mm": 120,
+  "y": 1200,
+  "x": [
+   -100,
+   20,
+   140,
+   260,
+   380
+  ],
+  "spindle_nose_z_when_docked": 68,
+  "holder_nose_z": 18
+ }
+}
