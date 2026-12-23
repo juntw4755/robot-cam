@@ -258,6 +258,7 @@ class Job:
         cs = CheckSettings(**self.check)
         # 포지셔너 각도 탐색 때는 테이블·받침대 충돌도 본다 (소재 충돌은 verify 에서). 5점마다 검사해 빠르게.
         table_chk = CollisionChecker(self.cell, _replace(cs, every=5)) if auto_avoid else None
+        full_chk = CollisionChecker(self.cell, _replace(cs, every=1)) if auto_avoid else None
         self.robot_paths = []
         q_prev = None
         lo, hi = self.cell.positioner.limits_deg
@@ -265,7 +266,7 @@ class Job:
             tp_orig = tp
             solver = PathSolver(self.cell, self.tools.get(tp.tool_number).stickout)
             base = tp.positioner_deg
-            best = None
+            cands = []
             for d in (deltas if auto_avoid else (0,)):
                 ang = base + d
                 if not lo <= ang <= hi:
@@ -281,16 +282,33 @@ class Job:
                 if log:
                     log(f"  {tp.name}: 포지셔너 {ang:g}° -> 도달불가 {rep.unreachable}, 테이블충돌 {hits}, "
                         f"자세급변 {rep.discontinuities}, 손목근접 {rep.near_wrist}")
-                if best is None or score < best[0]:
-                    best = (score, ang, rp)
+                cands.append((score, ang, rp))
                 if rep.unreachable == 0 and hits == 0 and rep.discontinuities == 0 and rep.near_wrist == 0:
                     break
-            _, ang, rp = best
-            tp.positioner_deg = ang
-            if auto_avoid:
-                rp = self._avoid_singular(tp, rp, solver, q_prev, cs, log)
+            cands.sort(key=lambda c: c[0])
+            if not auto_avoid:
+                _, ang, rp = cands[0]
+            else:
+                # 5점마다 본 결과로 고른 각도를, 특이점 회피(공구 기울임)까지 적용한 뒤 모든 점으로 다시 확인.
+                # 테이블·받침대에 닿으면 다음 후보 각도로 넘어간다.
+                chosen = None
+                for _, ang_c, rp_c in cands[:4]:
+                    tp_orig.positioner_deg = ang_c
+                    rp_a = self._avoid_singular(tp_orig, rp_c, solver, q_prev, cs, log)
+                    rep_a = kinematic_report(self.cell, rp_a, cs)
+                    full = full_chk.check(rp_a, self.tools.get(tp.tool_number), None, rep_a)
+                    hits_a = sum(full.collisions.values())
+                    if log and hits_a:
+                        log(f"  {tp.name}: 포지셔너 {ang_c:g}° 전체 점 검사에서 테이블·받침대 충돌 {hits_a} -> 다른 각도 시도")
+                    if chosen is None or hits_a < chosen[0]:
+                        chosen = (hits_a, ang_c, rp_a)
+                    if hits_a == 0:
+                        break
+                _, ang, rp = chosen
                 tp = rp.toolpath
                 self.toolpaths[self.toolpaths.index(tp_orig)] = tp
+            tp_orig.positioner_deg = ang
+            tp.positioner_deg = ang
             for pnt in rp.points:
                 pnt.positioner_deg = ang
             ok = [p.q for p in rp.points if p.q is not None]

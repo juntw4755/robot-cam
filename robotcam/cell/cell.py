@@ -49,7 +49,7 @@ class Cell:
     @classmethod
     def from_dict(cls, d: dict) -> "Cell":
         pos = d.get("positioner", {})
-        return cls(
+        cell = cls(
             robot=load_robot(d.get("robot", "fanuc_r2000ic_165f")),
             positioner=Positioner(
                 base=pose_from_dict(pos.get("base", {"x": 2000, "z": -400})),
@@ -63,6 +63,38 @@ class Cell:
             uframe_num=int(d.get("uframe_num", 1)),
             utool_num=int(d.get("utool_num", 1)),
         )
+        if d.get("layout"):
+            cell.apply_layout(d["layout"])
+        return cell
+
+    # ---- 바닥 기준 배치 (초기 설정 화면) ---------------------------------------
+    def apply_layout(self, lay: dict) -> None:
+        """바닥(셀) 좌표로 준 로봇 하단 중심과 인덱스(회전 테이블) 윗면 중심으로 배치를 정한다.
+
+        lay = {"robot_base_floor": {"x","y","z","r"}, "index_center_floor": {"x","y","z","r"}}
+        결과 좌표계는 로봇 컨트롤러 WORLD (J1 축, J2 높이 원점) 이므로 LS/RMI 출력은 그대로 쓸 수 있다.
+          robot_base_floor : 로봇 베이스 바닥면 중심 (z = 설치면 높이, r = 로봇 정면 방향 각도)
+          index_center_floor: 인덱스 테이블 윗면 중심 (z = 테이블 윗면 높이, r = 0° 기준 방향)
+        """
+        from robotcam.core.geometry import xyzwpr_to_tf
+
+        rb = lay.get("robot_base_floor", {})
+        ix = lay.get("index_center_floor", {})
+        T_floor_base = xyzwpr_to_tf(rb.get("x", 0), rb.get("y", 0), rb.get("z", 0), 0, 0, rb.get("r", 0))
+        T_floor_world = T_floor_base @ make_tf(p=[0.0, 0.0, -self.robot.world_offset_z])
+        T_floor_index = xyzwpr_to_tf(ix.get("x", 2000), ix.get("y", 0), ix.get("z", 0), 0, 0, ix.get("r", 0))
+        self.robot_base = np.eye(4)
+        self.positioner.base = inv_tf(T_floor_world) @ T_floor_index
+        self.layout = dict(lay)
+
+    def floor_from_world(self) -> np.ndarray:
+        """로봇 WORLD -> 바닥 좌표 (layout 이 없으면 로봇 베이스 바닥면을 원점으로)."""
+        lay = getattr(self, "layout", None) or {}
+        rb = lay.get("robot_base_floor", {})
+        from robotcam.core.geometry import xyzwpr_to_tf
+
+        return xyzwpr_to_tf(rb.get("x", 0), rb.get("y", 0), rb.get("z", 0), 0, 0, rb.get("r", 0)) @ \
+            make_tf(p=[0.0, 0.0, -self.robot.world_offset_z])
 
     def world_from_workpiece(self, positioner_deg: float) -> np.ndarray:
         return self.positioner.table(positioner_deg) @ self.workpiece_on_table

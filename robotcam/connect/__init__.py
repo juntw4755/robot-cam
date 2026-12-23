@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Callable
 
 from robotcam.connect.base import RobotConnection, RobotState, SimulatedConnection
+from robotcam.connect.rmi import RMIConnection
 from robotcam.connect.stream_motion import StreamMotionConnection
 
 _REGISTRY: dict[str, Callable[..., RobotConnection]] = {}
@@ -31,5 +32,6 @@ def create_connection(cfg: dict) -> RobotConnection:
 
 register("simulated", SimulatedConnection)
 register("stream_motion", StreamMotionConnection)
+register("rmi", RMIConnection)
 
 __all__ = ["RobotConnection", "RobotState", "create_connection", "register", "available"]

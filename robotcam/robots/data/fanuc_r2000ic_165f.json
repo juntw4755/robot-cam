@@ -49,7 +49,7 @@
     ],
     [
       -132,
-      230
+      180
     ],
     [
       -360,
@@ -65,12 +65,12 @@
     ]
   ],
   "max_joint_speed_deg_s": [
-    105,
-    105,
-    105,
     130,
-    130,
-    210
+    115,
+    125,
+    180,
+    180,
+    260
   ],
   "visual": {
     "mesh_dir": "../meshes/fanuc_r2000ic_165f",
@@ -162,5 +162,6 @@
         "mesh": "link_6.stl"
       }
     ]
-  }
+  },
+  "_spec_source": "FANUC America R-2000iC/165F datasheet (motion range J3 312°, speeds) + ROS-Industrial URDF"
 }
