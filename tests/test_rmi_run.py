@@ -111,7 +111,8 @@ def test_unsupported_command_rejected():
 
 def test_short_move_stats():
     st = short_move_stats(_Job())
-    assert st["moves"] == 26 and st["short"] == 2   # 공정마다 절삭 시작점이 내린 점과 같아 길이 0 인 동작 1개
+    # 직선 절삭 10구간은 끝점 하나로 합쳐짐. 절삭 시작점이 내린 점과 같아 길이 0 인 동작은 공정마다 1개
+    assert st["raw_moves"] == 26 and st["moves"] == 8 and st["short"] == 2
 
 
 def test_network_helpers():
