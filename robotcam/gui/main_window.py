@@ -414,6 +414,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.override.setValue(30)
         self.override.setSuffix(" %")
         gl.addRow("속도 오버라이드", self.override)
+        self.index_mode = QtWidgets.QComboBox()
+        self.index_mode.addItem("확장축 J7 (인덱스를 로봇 1그룹 7축으로 연결)", "ext_axis")
+        self.index_mode.addItem("I/O 신호 (외부 서보/PLC 가 회전)", "io")
+        self.index_mode.addItem("작업자가 돌림 (확인 후 계속)", "operator")
+        self.index_mode.setToolTip("RMI 는 1그룹만 움직일 수 있어(매뉴얼 1.4.1) 그룹 2 포지셔너는 직접 돌릴 수 없습니다")
+        gl.addRow("인덱스 회전 방식", self.index_mode)
+        self.spindle_do = QtWidgets.QSpinBox()
+        self.spindle_do.setRange(1, 512)
+        self.spindle_do.setValue(1)
+        self.spindle_do.setPrefix("DO[")
+        self.spindle_do.setSuffix("]")
+        gl.addRow("스핀들 회전 출력", self.spindle_do)
         self.sim_scale = QtWidgets.QSpinBox()
         self.sim_scale.setRange(1, 5000)
         self.sim_scale.setValue(200)
@@ -696,6 +708,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.robot_ip.setText(conn.get("host", "192.168.0.10"))
         self.conn_type.setCurrentIndex(max(self.conn_type.findData(conn.get("type", "rmi")), 0))
         self.rmi_port.setValue(int(conn.get("port", 16001)))
+        self.index_mode.setCurrentIndex(max(self.index_mode.findData(conn.get("index_mode", "ext_axis")), 0))
+        self.spindle_do.setValue(int(conn.get("spindle_do", 1)))
         st = d.get("stock", {})
         box = st.get("box")
         if box:
@@ -737,7 +751,8 @@ class MainWindow(QtWidgets.QMainWindow):
         chk["spindle_length"] = self.sp_len.value()
         chk["riser_radius"] = self.riser_d.value() / 2
         d["connection"] = {"type": self.conn_type.currentData(), "host": self.robot_ip.text().strip(),
-                           "port": self.rmi_port.value()}
+                           "port": self.rmi_port.value(), "index_mode": self.index_mode.currentData(),
+                           "spindle_do": self.spindle_do.value()}
         w, dd, h = self.stock_w.value(), self.stock_d.value(), self.stock_h.value()
         d["stock"] = {"box": [-w / 2, -dd / 2, 0, w / 2, dd / 2, h], "margin_bottom": self.margin_bottom.value()}
         d["auto_center"] = self.auto_center.isChecked()
@@ -831,6 +846,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.st_path.setText(f"{len(self.job.robot_paths)}개 공정, {n}점, 예상 {t:.0f}분, "
                                  f"도달 불가 {unreach}, 자세 급변 {disc}")
             self.st_path.setStyleSheet("color:#2e7d32;" if not unreach else "color:#c62828;")
+            from robotcam.run.executor import short_move_stats
+            sm = short_move_stats(self.job)
+            self.print(f"RMI 40 ms 미만 짧은 동작: {sm['short']}/{sm['moves']}개 "
+                       f"(컨트롤러가 40 ms 로 늘림, 약 {sm['extra_s']:.0f}초 늘어남)")
             self.st_check.setText("검사 안 함 (2번을 누르세요)")
             self.st_check.setStyleSheet("")
             self.reports = None
@@ -957,11 +976,15 @@ class MainWindow(QtWidgets.QMainWindow):
         kind = self.conn_type.currentData()
         try:
             from robotcam.connect.rmi import RMIClient
+            cfg = self._run_config()
             if kind == "simulated":
                 from robotcam.connect.fake_rmi import FakeRMIController
                 r = self.job.cell.robot
-                self.fake_ctl = FakeRMIController(r.joint_limits_deg, r.max_joint_speed_deg_s,
-                                                  time_scale=self.sim_scale.value()).start()
+                # 외부 장치 흉내: 인덱스 시작 DO -> 완료 DI, 공구 풀기 DO -> 클램프 DI(풀면 OFF)
+                self.fake_ctl = FakeRMIController(
+                    r.joint_limits_deg, r.max_joint_speed_deg_s, time_scale=self.sim_scale.value(),
+                    din_rules={cfg.index_start_do: (cfg.index_done_di, 3.0)},
+                    ext_limits=self.job.cell.positioner.limits_deg if cfg.index_mode == "ext_axis" else None).start()
                 self.client = RMIClient("127.0.0.1", self.fake_ctl.port)
             elif kind == "rmi":
                 self.client = RMIClient(self.robot_ip.text().strip(), self.rmi_port.value())
@@ -969,7 +992,6 @@ class MainWindow(QtWidgets.QMainWindow):
                 QtWidgets.QMessageBox.warning(self, "통신 방식", "자동 운전은 RMI 또는 모의 제어기로만 됩니다.")
                 return
             self.client.connect()
-            cfg = RunConfig(tool_change=self.tool_change_combo.currentData(), override_pct=self.override.value())
             steps = build_steps(self.job, cfg)
             self.runner = JobRunner(self.client, steps, cfg,
                                     on_event=lambda k, d: self.ev.runner.emit(k, d))
@@ -981,6 +1003,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self.print(f"자동 운전 시작 ({'모의 제어기' if kind == 'simulated' else self.robot_ip.text()}), {len(steps)}단계")
         except Exception as e:  # noqa: BLE001
             self._show_alarm(f"로봇 연결 실패: {e}")
+
+    def _run_config(self) -> RunConfig:
+        angs = sorted({float(rp.toolpath.positioner_deg) for rp in self.job.robot_paths}) if self.job else []
+        return RunConfig(tool_change=self.tool_change_combo.currentData(), override_pct=self.override.value(),
+                         index_mode=self.index_mode.currentData(), spindle_do=self.spindle_do.value(),
+                         index_angles=angs or [0, 90, 180, 270])
 
     def on_pause(self, on):
         if not self.runner:
@@ -1067,11 +1095,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def _live_tick(self):
         if not self.client or not self.job:
             return
+        ext_on = self.runner is not None and self.runner.cfg.index_mode == "ext_axis"
         try:
-            q = self.client.joints()
+            q = self.client.joints(7 if ext_on else 6)
         except Exception:  # noqa: BLE001
             if self.fake_ctl is not None:
-                q = self.fake_ctl.q.copy()
+                q = np.r_[self.fake_ctl.q, self.fake_ctl.ext]
             else:
                 return
         s = self.runner.steps[self.runner.current_step] if self.runner and self.runner.current_step >= 0 else None
@@ -1080,7 +1109,9 @@ class MainWindow(QtWidgets.QMainWindow):
             rp = self.job.robot_paths[s.op_index]
             tool = self.job.tools.get(rp.toolpath.tool_number)
             pdeg = rp.toolpath.positioner_deg
-        self.show_robot_q(q, tool, positioner_deg=pdeg)
+        if ext_on and len(q) > 6:
+            pdeg = float(q[6])        # 인덱스 실제 각도 (확장축 J7)
+        self.show_robot_q(q[:6], tool, positioner_deg=pdeg)
         self.vtk_widget.GetRenderWindow().Render()
 
     def on_export(self):
@@ -1090,7 +1121,7 @@ class MainWindow(QtWidgets.QMainWindow):
         d = QtWidgets.QFileDialog.getExistingDirectory(self, "LS 출력 폴더", str(self.job_dir))
         if d:
             from robotcam.run.tp_helpers import write_helpers
-            for f in self.job.export(d) + write_helpers(d):
+            for f in self.job.export(d) + write_helpers(d, self._run_config()):
                 self.print(f"출력: {f}")
 
     # ================================================================ 표시
