@@ -524,7 +524,10 @@ class MainWindow(QtWidgets.QMainWindow):
         ax.SetCylinderRadius(0.03)
         ax.SetXAxisLabelText("X")
         ax.SetYAxisLabelText("Y")
-        ax.SetZAxisLabelText("Z (6축)")
+        ax.SetZAxisLabelText("J6")
+        for cap in (ax.GetXAxisCaptionActor2D(), ax.GetYAxisCaptionActor2D(), ax.GetZAxisCaptionActor2D()):
+            cap.GetTextActor().SetTextScaleModeToNone()
+            cap.GetCaptionTextProperty().SetFontSize(12)
         ren.AddActor(ax)
         fl = vtk.vtkCylinderSource()
         fl.SetRadius(60)
@@ -1016,6 +1019,9 @@ class MainWindow(QtWidgets.QMainWindow):
             color = {RunState.ALARM: "#c62828", RunState.DONE: "#2e7d32", RunState.WAIT_OPERATOR: "#ef6c00"}
             self.st_robot.setStyleSheet(f"color:{color.get(st, '#000')};font-weight:bold;")
             self.print(f"로봇 상태: {st.value} {data.get('message', '')}")
+            if st == RunState.RUNNING and self.banner.text().startswith("작업자 확인"):
+                self.banner.setVisible(False)   # 작업자가 '계속' 을 눌러 다시 운전 중
+                self.btn_confirm.setEnabled(False)
             if st in (RunState.DONE, RunState.STOPPED, RunState.ALARM):
                 self.live_timer.stop()
                 self._live_tick()

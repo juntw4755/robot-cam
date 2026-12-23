@@ -85,7 +85,11 @@ def main():
         d["check"]["table_half_size"] = isz / 2
         d["connection"] = {"type": "simulated", "host": "192.168.0.10", "port": 16001}
         d.pop("setup_done", None)
-        if rid != "fanuc_r2000ic_165f":
+        if rid == "fanuc_lrmate200id":
+            # LR Mate(가반 7kg): 소형 직각 스핀들 예 Ø50×150
+            d["cell"]["flange_to_spindle"] = {"x": -80, "z": 60, "p": -90}
+            d["check"].update(spindle_diameter=50, spindle_length=150)
+        elif rid != "fanuc_r2000ic_165f":
             # 작은 로봇: 직각 스핀들은 같은 형식으로 작게 (예: 소형 스핀들 Ø80×250)
             d["cell"]["flange_to_spindle"] = {"x": -150, "z": 100, "p": -90}
             d["check"].update(spindle_diameter=80, spindle_length=250)
