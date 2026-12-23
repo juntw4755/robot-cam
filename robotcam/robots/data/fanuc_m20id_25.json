@@ -1,0 +1,167 @@
+{
+  "id": "fanuc_m20id_25",
+  "name": "FANUC M-20iD/25",
+  "manufacturer": "FANUC",
+  "payload_kg": 25,
+  "reach_mm": 1831,
+  "kinematics": "opw",
+  "_note": "링크 치수는 데이터시트 도면 수치(425, 75, 840, 215, 890, 90)로 추정, 도달거리 1831 과 일치(75+840+√(890²+215²)). J2/J3 부호별 범위(+160/-100, +268/-190)는 도면 각도로 추정 — 실기 확인 필요",
+  "opw": {
+    "a1": 75,
+    "a2": -215,
+    "b": 0.0,
+    "c1": 425,
+    "c2": 840,
+    "c3": 890,
+    "c4": 90,
+    "offsets_deg": [
+      0,
+      0,
+      -90,
+      0,
+      0,
+      0
+    ],
+    "sign_corrections": [
+      1,
+      1,
+      -1,
+      -1,
+      -1,
+      -1
+    ]
+  },
+  "world_offset_z": -425.0,
+  "flange_correction_wpr": [
+    0,
+    0,
+    180
+  ],
+  "j2_j3_coupling": true,
+  "joint_limits_deg": [
+    [
+      -170,
+      170
+    ],
+    [
+      -100,
+      160
+    ],
+    [
+      -190,
+      268
+    ],
+    [
+      -200,
+      200
+    ],
+    [
+      -180,
+      180
+    ],
+    [
+      -360,
+      360
+    ]
+  ],
+  "max_joint_speed_deg_s": [
+    210,
+    210,
+    265,
+    420,
+    420,
+    720
+  ],
+  "visual": {
+    "mesh_dir": "../meshes/fanuc_m20id_25",
+    "unit_scale": 1.0,
+    "_source": "단순화 형상 (치수 기반 자동 생성). FANUC 공식 CAD 로 교체 권장",
+    "base_origin_mm": [
+      0,
+      0,
+      -425
+    ],
+    "base_mesh": "base_link.stl",
+    "joints": [
+      {
+        "origin_mm": [
+          0,
+          0,
+          425
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "mesh": "link_1.stl"
+      },
+      {
+        "origin_mm": [
+          75,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "mesh": "link_2.stl"
+      },
+      {
+        "origin_mm": [
+          0,
+          0,
+          840
+        ],
+        "axis": [
+          0,
+          -1,
+          0
+        ],
+        "mesh": "link_3.stl"
+      },
+      {
+        "origin_mm": [
+          0,
+          0,
+          215
+        ],
+        "axis": [
+          -1,
+          0,
+          0
+        ],
+        "mesh": "link_4.stl"
+      },
+      {
+        "origin_mm": [
+          890,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          -1,
+          0
+        ],
+        "mesh": "link_5.stl"
+      },
+      {
+        "origin_mm": [
+          90,
+          0,
+          0
+        ],
+        "axis": [
+          -1,
+          0,
+          0
+        ],
+        "mesh": "link_6.stl"
+      }
+    ]
+  },
+  "_spec_source": "FANUC America M-20iD/25 datasheet: reach 1831, 25kg, 동작범위 J1 340 J2 260 J3 458 J4 400 J5 360 J6 720, 속도 210/210/265/420/420/720"
+}

@@ -1,0 +1,167 @@
+{
+  "id": "fanuc_lrmate200id",
+  "name": "FANUC LR Mate 200iD",
+  "manufacturer": "FANUC",
+  "payload_kg": 7,
+  "reach_mm": 717,
+  "kinematics": "opw",
+  "_note": "링크 치수 J2높이 330, J1오프셋 50, 상완 330, J3-J4 35, 전완 335, 손목 80 (URDF, 데이터시트 도면 수치와 일치)",
+  "opw": {
+    "a1": 50,
+    "a2": -35,
+    "b": 0.0,
+    "c1": 330,
+    "c2": 330,
+    "c3": 335,
+    "c4": 80,
+    "offsets_deg": [
+      0,
+      0,
+      -90,
+      0,
+      0,
+      0
+    ],
+    "sign_corrections": [
+      1,
+      1,
+      -1,
+      -1,
+      -1,
+      -1
+    ]
+  },
+  "world_offset_z": -330.0,
+  "flange_correction_wpr": [
+    0,
+    0,
+    180
+  ],
+  "j2_j3_coupling": true,
+  "joint_limits_deg": [
+    [
+      -170,
+      170
+    ],
+    [
+      -100,
+      145
+    ],
+    [
+      -70,
+      205
+    ],
+    [
+      -190,
+      190
+    ],
+    [
+      -125,
+      125
+    ],
+    [
+      -360,
+      360
+    ]
+  ],
+  "max_joint_speed_deg_s": [
+    450,
+    380,
+    520,
+    550,
+    545,
+    1000
+  ],
+  "visual": {
+    "mesh_dir": "../meshes/fanuc_lrmate200id",
+    "unit_scale": 1000.0,
+    "_source": "ROS-Industrial fanuc_lrmate200id_support (BSD)",
+    "base_origin_mm": [
+      0,
+      0,
+      -330
+    ],
+    "base_mesh": "base_link.stl",
+    "joints": [
+      {
+        "origin_mm": [
+          0,
+          0,
+          330
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "mesh": "link_1.stl"
+      },
+      {
+        "origin_mm": [
+          50,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "mesh": "link_2.stl"
+      },
+      {
+        "origin_mm": [
+          0,
+          0,
+          330
+        ],
+        "axis": [
+          0,
+          -1,
+          0
+        ],
+        "mesh": "link_3.stl"
+      },
+      {
+        "origin_mm": [
+          0,
+          0,
+          35
+        ],
+        "axis": [
+          -1,
+          0,
+          0
+        ],
+        "mesh": "link_4.stl"
+      },
+      {
+        "origin_mm": [
+          335,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          -1,
+          0
+        ],
+        "mesh": "link_5.stl"
+      },
+      {
+        "origin_mm": [
+          80,
+          0,
+          0
+        ],
+        "axis": [
+          -1,
+          0,
+          0
+        ],
+        "mesh": "link_6.stl"
+      }
+    ]
+  },
+  "_spec_source": "FANUC America LR Mate 200iD datasheet: reach 717, 7kg, 속도 450/380/520/550/545/1000. 관절 범위는 ROS-Industrial URDF 값(J3 -70~205, 데이터시트 총 420°보다 보수적)"
+}
